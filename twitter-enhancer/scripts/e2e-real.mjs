@@ -349,8 +349,21 @@ ${bundle}
       cell.appendChild(host);
     });
 
-    // 预算由功能自己公布（单一事实来源），测试不再复算公式
-    const budget = await page.evaluate(() => Number(document.documentElement.dataset.teMediaBudget));
+    // 预算由功能自己公布（单一事实来源），测试不再复算公式。
+    // **必须等它出现**，不能立刻读：首屏时间线里没有媒体时，预算要等我们刚注入的这个宿主
+    // 走完一次帧任务才写下来；早读会拿到 undefined → `Number(undefined)` = NaN，
+    // 后面的断言会拿 'NaNpx' 去比真实值（这一条曾偶发红，钳制与等比其实都已生效）。
+    const budget = await page
+      .waitForFunction(
+        () => {
+          const value = Number(document.documentElement.dataset.teMediaBudget);
+          return Number.isFinite(value) && value > 0 ? value : null;
+        },
+        null,
+        { timeout: 10000 },
+      )
+      .then((handle) => handle.jsonValue())
+      .catch(() => NaN);
     const clamped = await page
       .waitForFunction(
         (b) => {
@@ -496,6 +509,146 @@ ${bundle}
     expect('名字行里的 1em 徽章不被撑大（无边框）', columnState.badgeBorder, '0px');
     expect('名字行里的 1em 徽章保持行内尺寸', columnState.badgeBox, '16x16');
     expect('单元格分隔线不自绘（X 的线在 cellInnerDiv 的子元素上）', columnState.cellBorderBottom, '0px');
+
+    /* ============ 3b-2. 轮播悬停滚动：悬停左右箭头缓慢滚动 ============ */
+    // jsdom 回归（scripts/verify.mjs）验的是属性与帧循环接线；这一节验**真引擎里的行为**：
+    // 悬停真的推进 scrollLeft，且悬停期间 X 的吸附（scroll-snap-type: x mandatory）被压掉，
+    // 抬起鼠标后吸附交回 X（列表被吸到最近一张）。夹具按 2026-09-21 真机结构搭：
+    // 两个箭头包装层与滚动列表是**同一个行容器的兄弟**（箭头绝对定位浮在两侧），
+    // 箭头内含 X 自己的 `<button>` 且只有 SVG（没有文字 —— 真机就是这样）。
+    await page.evaluate(() => {
+      const cell = document.querySelector('[data-testid="cellInnerDiv"]');
+      if (!cell) throw new Error('页面没有 cellInnerDiv，无法注入轮播悬停夹具');
+      const article = document.createElement('article');
+      article.setAttribute('data-testid', 'tweet');
+      article.id = 'te-e2e-hover-tweet';
+      const row = document.createElement('div');
+      row.id = 'te-e2e-hover-row';
+      row.style.cssText = 'position:relative;width:100%';
+      const list = document.createElement('div');
+      list.setAttribute('data-testid', 'ScrollSnap-List');
+      list.id = 'te-e2e-hover-list';
+      list.style.cssText =
+        'display:flex;gap:4px;width:100%;overflow-x:auto;scroll-snap-type:x mandatory;scroll-behavior:auto';
+      for (let i = 0; i < 3; i += 1) {
+        const tile = document.createElement('div');
+        tile.style.cssText = 'flex:0 0 100%;height:420px;background:#ccc;scroll-snap-align:start';
+        list.appendChild(tile);
+      }
+      const arrow = (id, testid, label, onRight) => {
+        const wrapper = document.createElement('div');
+        wrapper.id = id;
+        wrapper.setAttribute('data-testid', testid);
+        wrapper.style.cssText = `position:absolute;top:44%;${onRight ? 'right' : 'left'}:8px;z-index:2`;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.setAttribute('aria-label', label);
+        button.style.cssText = 'width:44px;height:44px;border-radius:50%';
+        button.innerHTML =
+          '<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">' +
+          `<path d="${onRight ? 'M9 5l7 7-7 7' : 'M15 5l-7 7 7 7'}" stroke="#fff" stroke-width="2" fill="none"/></svg>`;
+        wrapper.appendChild(button);
+        return wrapper;
+      };
+      row.append(
+        list,
+        arrow('te-e2e-hover-prev', 'ScrollSnap-prevButtonWrapper', '上一个', false),
+        arrow('te-e2e-hover-next', 'ScrollSnap-nextButtonWrapper', '下一步', true),
+      );
+      article.appendChild(row);
+      cell.appendChild(article);
+    });
+
+    const hoverTarget = page.locator('#te-e2e-hover-next button');
+    const hoverList = () =>
+      page.evaluate(() => {
+        const list = document.getElementById('te-e2e-hover-list');
+        return {
+          left: list.scrollLeft,
+          max: list.scrollWidth - list.clientWidth,
+          snap: getComputedStyle(list).scrollSnapType,
+          // 常驻标记（不吸附）与瞬时标记（正在驱动）分别读
+          free: list.dataset.teCarouselFree,
+          mark: list.dataset.teCarouselScrolling,
+        };
+      });
+    /**
+     * 把真鼠标移到「下一个」箭头上。每次都重新取盒子：夹具挂在第一条 cellInnerDiv 的末尾，
+     * 可能在折叠线以下，而鼠标只能落在视口里（移到视口外不会产生任何事件，会静默不生效）。
+     */
+    const moveToNextArrow = async () => {
+      await hoverTarget.scrollIntoViewIfNeeded();
+      const box = await hoverTarget.boundingBox();
+      if (!box) throw new Error('轮播悬停夹具的箭头不在视口里，无法悬停');
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      return box;
+    };
+
+    // 真鼠标移到箭头上：mouseover 走页面上的委托监听，帧循环开始推进
+    await moveToNextArrow();
+    // 先确认指针真的压在箭头上：这一步失败说明悬停没发生，后面几条的失败就都是它的后果
+    const reallyHovered = await page.evaluate(() =>
+      document.getElementById('te-e2e-hover-next').matches(':hover'),
+    );
+    expect('鼠标真的压在箭头上（真实 :hover）', reallyHovered, true);
+    await sleep(200);
+    const hovering = await hoverList();
+    expect('悬停箭头后列表真的开始缓慢滚动', hovering.left > 0, true);
+    expect('悬停期间吸附被压掉（scroll-snap-type: none）', hovering.snap, 'none');
+    expect('悬停期间列表带瞬时标记', hovering.mark, '1');
+
+    // 真鼠标移开：位置**必须留在原地**，而且吸附**不回来** ——
+    // ① 移开就让吸附把位置吸回最近一张（缓慢滚动走不满半张图，最近的就是起点）；
+    // ② 走过半格再交回吸附，也只是把它「补完」到下一张，位置仍不是用户停下的地方。
+    // 所以悬停滚动过的列表从此不吸附（常驻标记），位置停在哪就是哪。
+    await page.mouse.move(8, 8);
+    await sleep(300);
+    const hoverIdle = await hoverList();
+    await sleep(250);
+    const hoverSettled = await hoverList();
+    expect('移开箭头后位置不回退到吸附点', hoverSettled.left, hoverIdle.left);
+    expect('移开后位置保留（scrollLeft 仍 > 0）', hoverIdle.left > 0, true);
+    expect('移开后吸附不回来（仍是 none）', hoverIdle.snap, 'none');
+    expect('移开后摘掉瞬时标记', hoverIdle.mark, undefined);
+    expect('移开后常驻「不吸附」标记还在', hoverIdle.free, '1');
+
+    // 真滚轮滚一下这个轮播：它是自由滚动的，吸附**不会**回来（这正是这个开关的语义）
+    const listBox = await page.locator('#te-e2e-hover-list').boundingBox();
+    await page.mouse.move(listBox.x + listBox.width / 2, listBox.y + listBox.height / 2);
+    await page.mouse.wheel(0, 40);
+    await sleep(200);
+    const afterWheel = await hoverList();
+    expect('用户自己滚过之后吸附依然不回来（自由滚动）', afterWheel.snap, 'none');
+
+    // 判据是位置而不是 X 的 disabled（见 features/carousel-hover.ts 文件头）：
+    // 真机上 X 会给「没得滚」的箭头写 disabled，但那是它量完滚动范围才算出来的派生值。
+    // 这里钉住取舍：按钮带 disabled 时，只要容器还能滚，悬停仍然要滚。
+    await page.evaluate(() => {
+      document.querySelector('#te-e2e-hover-next button').setAttribute('disabled', '');
+      document.getElementById('te-e2e-hover-list').scrollLeft = 0;
+    });
+    await moveToNextArrow();
+    await sleep(200);
+    const disabledArrow = await hoverList();
+    expect('箭头带 disabled 但容器能滚时照旧滚动', disabledArrow.left > 0, true);
+    await page.mouse.move(8, 8);
+    await sleep(120);
+
+    // 滚到头：真引擎里 `scrollLeft` 会被钳在两端，而我们累计的目标会继续往前跑 ——
+    // 「目标追不上」正是收手判据（features/carousel-hover.ts 的文件头）。
+    // 这条同时钉住一个真引擎才有的前提：浏览器返回的是**钳位后的实际值**，不是我们写进去的值
+    // （若它返回写入值，这一条会静默永远转下去）。
+    await page.evaluate(() => {
+      const list = document.getElementById('te-e2e-hover-list');
+      list.scrollLeft = list.scrollWidth; // 直接顶到最右
+    });
+    await moveToNextArrow();
+    await sleep(320);
+    await page.mouse.move(8, 8);
+    await sleep(200);
+    const atEnd = await hoverList();
+    expect('到头收手后位置不动（仍在最右端）', Math.abs(atEnd.left - atEnd.max) <= 1, true);
+    expect('到头后吸附同样不回来', atEnd.snap, 'none');
 
     /* ============ 3c. 单图等比（fit）：方图不被压扁 ============ */
     // 真机缺陷：X 用百分比 padding 比例盒铺满列宽，只压宿主高度会把方图压成 1.66:1。
@@ -907,7 +1060,8 @@ ${bundle}
     );
     expect('弹窗宽度不超过 420px 且已居中', opened.width > 0 && opened.width <= 420, true);
 
-    // 弹窗里的开关必须真的改变布局：点「显示右侧栏」→ 右栏从隐藏变可见
+    // 弹窗里的开关必须真的改变布局：关掉「隐藏右侧栏」→ 右栏从隐藏变可见
+    // （面板问的是「隐藏」，与存储值同向；默认开着 = 右栏默认隐藏）
     const toggled = await page.evaluate(async () => {
       const sw = document.querySelector('.te-settings-row[data-te-setting="sidebar"] .te-settings-switch');
       sw.click();
@@ -919,9 +1073,9 @@ ${bundle}
         sidebarVisible: !!(sidebar && sidebar.getClientRects().length),
       };
     });
-    expect('弹窗开关「显示右侧栏」→ 右栏显示', toggled.teSidebar, 'on');
+    expect('弹窗开关关掉「隐藏右侧栏」→ 右栏显示', toggled.teSidebar, 'on');
     expect('右栏真的可见（有布局盒）', toggled.sidebarVisible, true);
-    expect('开关状态标记与功能一致', toggled.checked, 'true');
+    expect('开关状态标记与功能一致', toggled.checked, 'false');
 
     // Esc 关闭弹窗（面板捕获阶段处理，不惊动 X 自己的浮层），再把右栏切回隐藏
     await page.keyboard.press('Escape');
@@ -942,6 +1096,52 @@ ${bundle}
       return document.documentElement.dataset.teSidebar;
     });
     expect('再次点击开关把右栏切回隐藏', restored, 'off');
+
+    /* ============ 5a-2. 左栏导航项逐行隐藏（真实导航） ============ */
+    // 真机实测（2026-09-21）：行是主 nav 的 `<a>` / `<button>` 子节点，行高 50；
+    // **行的 testid 不统一、有的行根本没有**（Grok `/i/grok`、历史 `/i/history`、
+    // 创作者工作室 —— 上一版只锚 `AppTabBar_` 前缀，把它们漏了），而且行数随视口高度变。
+    // 这一节在真实 DOM 上确认：每一行都注册了一行开关（不漏不重）、没有 testid 的行也能隐藏，
+    // 并且**导航条容器一个字节都没被写过**（左栏那条不变量：容器由 X 自己摆）。
+    const navBefore = await page.evaluate(() => {
+      const nav = document.querySelector('[data-testid="AppTabBar_Home_Link"]')?.closest('nav');
+      const ids = window.__twitterEnhancer.settings().map((s) => s.id);
+      return {
+        navRows: nav
+          ? [...nav.children].filter((c) => c.tagName === 'A' || c.tagName === 'BUTTON').length
+          : 0,
+        registered: ids.filter((id) => id.startsWith('nav-hide-') && id !== 'nav-hide').length,
+        hasHrefDerived: ids.includes('nav-hide-i-grok'),
+        label: document.querySelector('.te-settings-row[data-te-setting="nav-hide-home"] .te-settings-label')
+          ?.textContent,
+        navInline: nav?.getAttribute('style') ?? null,
+      };
+    });
+    expect('真实左栏被识别（每个 tab 一行 + 总开关）', navBefore.registered >= 5, true);
+    expect('真实左栏每一行都注册了开关（不漏不重）', navBefore.registered, navBefore.navRows);
+    expect('没有 testid 的行也被发现（Grok：slug 由 href 派生）', navBefore.hasHrefDerived, true);
+    expect('行名用 X 自己的 tab 名', navBefore.label, '隐藏「主页」');
+
+    const hideNavRow = (id) =>
+      page.evaluate(async (settingId) => {
+        document
+          .querySelector(`.te-settings-row[data-te-setting="${settingId}"] .te-settings-switch`)
+          .click();
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        const row = document.querySelector('nav a[href="/i/grok"]');
+        return {
+          display: row ? getComputedStyle(row).display : '(missing)',
+          marked: row?.dataset.teNavHidden,
+          navInline: row?.closest('nav')?.getAttribute('style') ?? null,
+        };
+      }, id);
+    const navHidden = await hideNavRow('nav-hide-i-grok');
+    expect('打开后没有 testid 的那一行真的被隐藏（display: none）', navHidden.display, 'none');
+    expect('隐藏只落在这一行上（打了标记）', navHidden.marked, '1');
+    expect('导航条容器没被写过内联样式（只动行）', navHidden.navInline, navBefore.navInline);
+    const navRestored = await hideNavRow('nav-hide-i-grok');
+    expect('关掉后导航行回来（不再是 display: none）', navRestored.display === 'none', false);
+    expect('关掉后标记摘掉', navRestored.marked, undefined);
 
     /* ============ 5b. SPA 导航到另一个三栏页：内容列不得退回 600px ============ */
     // 真机缺陷（2026-09-14 用户实测「时间线内容又变回 600 宽」）：SPA 导航时上一页的

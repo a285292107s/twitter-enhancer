@@ -19,7 +19,9 @@
  * 6. 页面类型检测 lib/page：分类纯函数、html[data-te-page]、te:page 事件；
  * 7. 等条件 lib/wait-for：stopIf 提前放弃 / 命中返回元素 / 超时放弃；
  * 8. 时间线包装层 lib/timeline：占位层不算时间线、真实层替换、标签页整层替换、旧结构兜底；
- * 9. 按 CONFIG 拼装的样式表 lib/style-sheet：设置按钮几何与 config.ts 同源。
+ * 9. 按 CONFIG 拼装的样式表 lib/style-sheet：设置按钮几何与 config.ts 同源；
+ * 10. 轮播悬停滚动 features/carousel-hover：悬停左右箭头时缓慢滚动（含禁用态箭头不启动、
+ *     速度滑条生效、关闭后收手）。
  *
  * 注意场景之间有顺序耦合：末尾几段读的是前面建出来的 window（样式表那段读第一个窗口），
  * 因此不能重排、也还不能只跑其中一段（拆分的前提见 docs/development.md）。
@@ -32,8 +34,10 @@ import {
   HTML,
   openSettings,
   press,
+  rangeState,
   report,
   script,
+  setRange,
   settingState,
   sleep,
   toggleSetting,
@@ -107,7 +111,15 @@ expect('恢复后重新锚定为左对齐', row3.style.justifyContent, 'flex-sta
 // 开关从油猴菜单搬进页面：右下角设置按钮（在 X 的 Grok 悬浮按钮正上方）→ 设置弹窗。
 // 面板按钮位置来自 X 右下角抽屉容器的实测几何（见 createWindow 的 getBoundingClientRect 桩）。
 const HTML_SETTINGS = `<!doctype html><html><head></head><body>
-  <nav aria-label="Primary"><a href="/home">主页</a><a href="/explore">探索</a></nav>
+  <div id="logoRow"><a href="/home" aria-label="X">logo</a></div>
+  <nav aria-label="Primary">
+    <a data-testid="AppTabBar_Home_Link" href="/home" aria-label="主页">主页</a>
+    <a data-testid="AppTabBar_Explore_Link" href="/explore" aria-label="探索">探索</a>
+    <a href="/i/grok" aria-label="Grok">Grok</a>
+    <a data-testid="premium-signup-tab" href="/i/premium_sign_up" aria-label="Premium">Premium</a>
+    <a data-testid="AppTabBar_Profile_Link" href="/somebody" aria-label="个人资料">个人资料</a>
+    <button data-testid="AppTabBar_More_Menu" aria-label="更多菜单项" type="button">更多</button>
+  </nav>
   <div id="row" style="display:flex">
     <div data-testid="primaryColumn" style="width:800px">
       <div style="width:100%"><div id="timeline" style="max-width:600px"><div id="tweet" style="width:600px">tweet</div></div></div>
@@ -162,12 +174,25 @@ expect('弹窗标题为「设置」', w5.document.getElementById('te-settings-ti
 const EXPECTED_SETTINGS = [
   'timeline-wide',
   'sidebar',
+  // 左栏导航项：总开关 + 每个 tab 一行 —— 行是从 DOM 结构发现的（fixture 的 nav 里有六个
+  // `<a>`/`<button>` 子节点），所以这里锁的是「发现规则」跑出来的那几项：
+  // testid 派生的（home / explore / profile / more）、**没有 testid 只能靠 href 认的**
+  // （i-grok）、testid 不是 AppTabBar_ 前缀的（premium-signup-tab）。
+  'nav-hide',
+  'nav-hide-home',
+  'nav-hide-explore',
+  'nav-hide-i-grok',
+  'nav-hide-premium-signup-tab',
+  'nav-hide-profile',
+  'nav-hide-more',
   'media-cap',
   'media-fit',
   'content-column',
   'carousel-index',
+  'carousel-hover',
+  'carousel-hover-speed',
 ];
-const EXPECTED_GROUPS = ['布局', '内容'];
+const EXPECTED_GROUPS = ['布局', '左栏', '内容'];
 
 const rows5 = [...w5.document.querySelectorAll('.te-settings-row')];
 const panelIds = rows5.map((row) => row.dataset.teSetting);
@@ -193,17 +218,43 @@ expect(
   EXPECTED_GROUPS.join(','),
 );
 expect('宽时间线开关初始为开', settingState(w5, 'timeline-wide'), 'true');
-expect('显示右侧栏开关初始为关（右栏默认隐藏）', settingState(w5, 'sidebar'), 'false');
+expect('隐藏右侧栏开关初始为开（右栏默认隐藏，面板与存储同向）', settingState(w5, 'sidebar'), 'true');
 expect('内容列排版开关初始为开', settingState(w5, 'content-column'), 'true');
 expect('单图等比开关初始为开', settingState(w5, 'media-fit'), 'true');
 expect('轮播序号开关初始为开', settingState(w5, 'carousel-index'), 'true');
+expect('轮播悬停滚动开关初始为开', settingState(w5, 'carousel-hover'), 'true');
+// 数值行：面板画的是滑条 + 读数，取值、区间、步进、文案全部来自设置项（lib/range.ts），
+// 面板不抄第二份 —— 所以这几条也顺带锁住「CONFIG 与面板同源」。
+const speedRow5 = w5.document.querySelector('.te-settings-row[data-te-setting="carousel-hover-speed"]');
+const speedInput5 = speedRow5?.querySelector('.te-settings-range-input');
+expect('速度行渲染成滑条（不是开关）', speedInput5?.type, 'range');
+expect(
+  '速度滑条的上下限 / 步进来自 CONFIG.carousel.speedRange 与 speedStep',
+  `${speedInput5?.min}-${speedInput5?.max}/${speedInput5?.step}`,
+  '40-400/20',
+);
+expect('速度行读数来自设置项的 format', speedRow5?.querySelector('.te-settings-range-value')?.textContent, '120 px/s');
+expect('速度行状态记的是当前值', rangeState(w5, 'carousel-hover-speed'), '120');
 expect('开关的可访问角色为 switch', rows5[0].querySelector('.te-settings-switch')?.getAttribute('role'), 'switch');
 
-// 每一行都必须是一个「接上了功能」的开关：点一下状态翻转，再点一下复位。
-// 这条断言与开关的数量、名字无关 —— 它测的是面板行的契约本身。
-let everyRowToggles = true;
+// 每一行都必须是一个「接上了功能」的控件：开关行点一下状态翻转、再点一下复位；
+// 数值行（滑条）拖到另一端后生效、再拖回来复位。行类型按注册表的 `kind` 分支 ——
+// 门禁不抄第二份清单，新增控件类型时这里会先红（提醒把这条属性断言扩到新类型）。
+let everyRowWorks = true;
 for (const row of rows5) {
   const id = row.dataset.teSetting;
+  const item = registered5.find((candidate) => candidate.id === id);
+  if (item?.kind === 'range') {
+    const before = rangeState(w5, id);
+    const input = setRange(w5, id, Number(row.querySelector('.te-settings-range-input').max));
+    await sleep(30);
+    const moved = rangeState(w5, id);
+    input.value = String(before);
+    input.dispatchEvent(new w5.Event('input', { bubbles: true }));
+    await sleep(30);
+    if (moved === before || rangeState(w5, id) !== before) everyRowWorks = false;
+    continue;
+  }
   const before = settingState(w5, id);
   toggleSetting(w5, id);
   await sleep(30);
@@ -211,20 +262,20 @@ for (const row of rows5) {
   toggleSetting(w5, id);
   await sleep(30);
   const restored = settingState(w5, id);
-  if (toggled === before || restored !== before) everyRowToggles = false;
+  if (toggled === before || restored !== before) everyRowWorks = false;
 }
 expect(
-  '每一行的开关都能翻转并复位（面板行都接上了功能）',
-  `${rows5.length}:${everyRowToggles}`,
+  '每一行的控件都能改值并复位（面板行都接上了功能）',
+  `${rows5.length}:${everyRowWorks}`,
   `${EXPECTED_SETTINGS.length}:true`,
 );
 
-// 点击开关 → 功能生效 + 面板状态刷新
+// 点击开关 → 功能生效 + 面板状态刷新（面板问「隐藏右侧栏」：关掉＝显示右栏，与存储同向）
 toggleSetting(w5, 'sidebar');
 await sleep(30);
-expect('点击「显示右侧栏」后右栏显示', w5.document.documentElement.dataset.teSidebar, 'on');
-expect('开关状态刷新为开', settingState(w5, 'sidebar'), 'true');
-expect('开关行状态标记同步', w5.document.querySelector('[data-te-setting="sidebar"]').dataset.teSettingState, 'on');
+expect('关掉「隐藏右侧栏」后右栏显示', w5.document.documentElement.dataset.teSidebar, 'on');
+expect('开关状态刷新为关', settingState(w5, 'sidebar'), 'false');
+expect('开关行状态标记同步', w5.document.querySelector('[data-te-setting="sidebar"]').dataset.teSettingState, 'off');
 
 // 宽时间线开关：关闭后主列交回 X 原生，写入的宽度变量不再被 CSS 采用、行样式清空
 toggleSetting(w5, 'timeline-wide');
@@ -241,11 +292,11 @@ expect('宽时间线开关状态刷新为开', settingState(w5, 'timeline-wide')
 press(w5, 'KeyB');
 await sleep(30);
 expect('Alt+B 隐藏右栏', w5.document.documentElement.dataset.teSidebar, 'off');
-expect('面板中「显示右侧栏」开关同步为关', settingState(w5, 'sidebar'), 'false');
+expect('面板中「隐藏右侧栏」开关同步为开', settingState(w5, 'sidebar'), 'true');
 press(w5, 'KeyB');
 await sleep(30);
 expect('Alt+B 再次恢复右栏', w5.document.documentElement.dataset.teSidebar, 'on');
-expect('面板中开关同步为开', settingState(w5, 'sidebar'), 'true');
+expect('面板中开关同步为关', settingState(w5, 'sidebar'), 'false');
 
 // 关闭路径：Esc、遮罩、右上角关闭按钮
 const escape5 = new w5.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
@@ -328,6 +379,135 @@ const sb10 = w10.document.querySelector('[data-testid="sidebarColumn"]');
 expect('右栏显示时依然不碰左导航条', rail10.style.left, '320px');
 expect('右栏显示时三栏行改为左对齐', row10.style.justifyContent, 'flex-start');
 expect('右栏紧贴主列右侧（固定 30px）', sb10.style.marginLeft, '30px');
+
+// ================= 左栏导航项逐项隐藏（每个 tab 一行开关） =================
+// 需求（用户）：设置里给左栏每个 tab 一个「是否隐藏」开关。
+// 真机实测（2026-09-21，zh-CN）：每个 tab 是 nav 的直接子节点（行高 50、行本身就是那个
+// `<a>`/`<button>`）、稳定锚点是 `data-testid^="AppTabBar_"`；隐藏一行只要把 display:none
+// 打在它自己身上（导航条容器不碰）；nav 自己的 aria-label 是**本地化**的（zh 下是「主要」），
+// 所以发现 tab 只能锚 testid 前缀。
+const wTabs = createWindow();
+wTabs.eval(script);
+await sleep(200);
+const tabsRoot = wTabs.document.documentElement;
+const tabItemOf = (testid) => wTabs.document.querySelector(`[data-testid="${testid}"]`);
+const homeItem = tabItemOf('AppTabBar_Home_Link');
+const exploreItem = tabItemOf('AppTabBar_Explore_Link');
+
+expect('隐藏导航项总开关默认开启（门控属性）', tabsRoot.dataset.teNavHide, 'on');
+expect(
+  '发现 tab 并注册成设置行（home，slug 由 testid 派生）',
+  Boolean(wTabs.document.querySelector('.te-settings-row[data-te-setting="nav-hide-home"]')),
+  true,
+);
+expect(
+  '发现 tab 并注册成设置行（explore）',
+  Boolean(wTabs.document.querySelector('.te-settings-row[data-te-setting="nav-hide-explore"]')),
+  true,
+);
+expect(
+  '行名用 X 自己给的名字（aria-label，本地化）',
+  wTabs.document.querySelector('.te-settings-row[data-te-setting="nav-hide-home"] .te-settings-label')
+    ?.textContent,
+  '隐藏「主页」',
+);
+expect('默认不隐藏任何一行', `${homeItem.dataset.teNavHidden}/${exploreItem.dataset.teNavHidden}`, 'undefined/undefined');
+
+// 漏项回归（用户 2026-09-21 指出「没有全部获取」）：上一版锚的是 `AppTabBar_` 前缀，
+// 于是漏掉了**没有 testid** 的行（Grok `/i/grok`、历史 `/i/history`、创作者工作室）。
+// 现在行是按**结构**取的（主 nav 的 `<a>` / `<button>` 子节点），身份回退 testid → href：
+// ① 注册的行数 = nav 的行数（不多不少，nav 外面的 logo 不会混进来）；
+// ② 没有 testid 的行靠 href 认；③ testid 不是 AppTabBar_ 前缀的（Premium）也认；
+// ④ 非链接行（`更多` 是 `<button>`）也认。
+const navRowCount = () =>
+  wTabs.document.querySelectorAll('nav[aria-label="Primary"] > a, nav[aria-label="Primary"] > button')
+    .length;
+const registeredNavRows = () =>
+  wTabs.__twitterEnhancer
+    .settings()
+    .map((item) => item.id)
+    .filter((id) => id.startsWith('nav-hide-') && id !== 'nav-hide');
+expect('注册的行数 = nav 里 <a>/<button> 子节点数（不漏不重）', registeredNavRows().length, navRowCount());
+expect(
+  '没有 testid 的行也被发现（Grok：slug 由 href 派生）',
+  registeredNavRows().includes('nav-hide-i-grok'),
+  true,
+);
+expect(
+  'testid 不是 AppTabBar_ 前缀的行也被发现（Premium）',
+  registeredNavRows().includes('nav-hide-premium-signup-tab'),
+  true,
+);
+expect('非链接行也被发现（更多是 button）', registeredNavRows().includes('nav-hide-more'), true);
+
+toggleSetting(wTabs, 'nav-hide-home');
+await sleep(30);
+expect('打开后对应行被打上标记', homeItem.dataset.teNavHidden, '1');
+expect('只影响点名的那一行', exploreItem.dataset.teNavHidden, undefined);
+expect('CSS 门控下这一行真的不显示', wTabs.getComputedStyle(homeItem).display, 'none');
+
+// X 重渲染会换掉节点：标记写在节点上会随之消失，扫描按「已登记的 slug ↔ 当前取值」补回来
+homeItem.remove();
+const freshHome = wTabs.document.createElement('a');
+freshHome.setAttribute('data-testid', 'AppTabBar_Home_Link');
+freshHome.setAttribute('href', '/home');
+freshHome.setAttribute('aria-label', '主页');
+freshHome.textContent = '主页';
+wTabs.document.querySelector('nav').appendChild(freshHome);
+await sleep(220);
+expect('X 换掉节点后标记被补回（用户的选择在存储里）', freshHome.dataset.teNavHidden, '1');
+
+toggleSetting(wTabs, 'nav-hide-home');
+await sleep(30);
+expect('关掉这一项后标记摘掉', freshHome.dataset.teNavHidden, undefined);
+toggleSetting(wTabs, 'nav-hide-explore');
+await sleep(30);
+expect('再隐藏第二项', exploreItem.dataset.teNavHidden, '1');
+toggleSetting(wTabs, 'nav-hide');
+await sleep(30);
+expect('关掉总开关后门控属性转 off', tabsRoot.dataset.teNavHide, 'off');
+expect('关掉总开关后所有行恢复（标记全摘）', exploreItem.dataset.teNavHidden, undefined);
+toggleSetting(wTabs, 'nav-hide');
+await sleep(30);
+expect('重新打开总开关后按各项自己的选择恢复', exploreItem.dataset.teNavHidden, '1');
+toggleSetting(wTabs, 'nav-hide-explore');
+await sleep(30);
+
+// 漏项回归的下半段：把「没有 testid 的那一行」真的隐藏 / 还原一次 ——
+// 发现到了等于能控制，这两条合起来才是用户要的「全部获取」。
+const grokItem = wTabs.document.querySelector('a[href="/i/grok"]');
+const premiumItem = wTabs.document.querySelector('a[href="/i/premium_sign_up"]');
+toggleSetting(wTabs, 'nav-hide-i-grok');
+await sleep(30);
+expect('没有 testid 的行能真的隐藏（Grok）', grokItem.dataset.teNavHidden, '1');
+expect('只影响点名的那一行（Premium 不动）', premiumItem.dataset.teNavHidden, undefined);
+toggleSetting(wTabs, 'nav-hide-premium-signup-tab');
+await sleep(30);
+expect('testid 非前缀的那一行也能隐藏（Premium）', premiumItem.dataset.teNavHidden, '1');
+expect(
+  'nav 外面的 logo 始终不算一行（没被标记）',
+  wTabs.document.querySelector('a[aria-label="X"]').dataset.teNavHidden,
+  undefined,
+);
+toggleSetting(wTabs, 'nav-hide-i-grok');
+toggleSetting(wTabs, 'nav-hide-premium-signup-tab');
+await sleep(30);
+
+// 每项的选择各自持久化（与布尔开关同一套双写）：冷启动只恢复配过的那一项
+const wTabs2 = createWindow();
+wTabs2.localStorage.setItem('twitter-enhancer:nav-hide-explore', 'true');
+wTabs2.eval(script);
+await sleep(220);
+expect(
+  '按存储恢复某一项的隐藏状态',
+  wTabs2.document.querySelector('[data-testid="AppTabBar_Explore_Link"]').dataset.teNavHidden,
+  '1',
+);
+expect(
+  '没配过的项不会被误隐藏',
+  wTabs2.document.querySelector('[data-testid="AppTabBar_Home_Link"]').dataset.teNavHidden,
+  undefined,
+);
 
 // ================= document-start 透明背景不误判暗色 =================
 // X 未完成首次上色时 body 背景是 rgba(0,0,0,0) / transparent；旧版按数值 0 亮度
@@ -1094,6 +1274,230 @@ expect(
   0,
 );
 expect('单格轮播仍按行宿主钳制', wCarOne.document.getElementById('carList').dataset.teMediaCapped, '1');
+
+// ================= 轮播悬停滚动（竖图轮播的左右箭头） =================
+// 需求：多竖图推文的媒体行会浮出左右箭头，X 原本是「点一下跳一张」；
+// 这里改成「鼠标停在箭头上就缓慢滚动」。夹具按真机结构搭（2026-09-21 实测，
+// headless 独立 profile `x-te`）：两个箭头包装层与滚动列表是**同一个行容器的兄弟**，
+// 箭头内含 X 自己的 `<button aria-label="上一个 / 下一步">`，没得滚时带 disabled。
+//
+// jsdom 没有滚动引擎（`scrollLeft` 恒为 0）：给列表装一个可写、按内容宽度钳位的桩，
+// 「每帧推进多少」才成为可观测的量。与 harness 里 offsetWidth 的桩同一类补偿，
+// 只是这条是场景专用的，所以留在这里、不进 harness。
+const installScrollStub = (list, contentWidth, rtl = false) => {
+  // LTR：0 → 内容宽 − 视口宽；RTL 按 CSSOM 约定是 0 → 负方向（初始位置在最右）
+  const distance = Math.max(0, contentWidth - list.clientWidth);
+  const [min, max] = rtl ? [-distance, 0] : [0, distance];
+  let value = 0;
+  Object.defineProperty(list, 'scrollLeft', {
+    configurable: true,
+    get: () => value,
+    set: (next) => {
+      value = Math.min(Math.max(next, min), max);
+    },
+  });
+};
+
+const HTML_HOVER = `<!doctype html><html><head></head><body>
+  <nav aria-label="Primary"><a href="/home">主页</a></nav>
+  <div id="row" style="display:flex">
+    <div data-testid="primaryColumn" style="width:800px">
+      <div style="width:100%">
+        <div data-testid="cellInnerDiv">
+          <article data-testid="tweet">
+            <div id="hoverRow" data-w="978" data-h="900">
+              <div data-testid="ScrollSnap-prevButtonWrapper" id="hoverPrev">
+                <button aria-label="上一个" disabled aria-disabled="true">‹</button>
+              </div>
+              <div data-testid="ScrollSnap-List" id="hoverList" data-w="600" data-h="900">
+                <div data-testid="tweetPhoto" data-w="600" data-h="900"></div>
+                <div data-testid="tweetPhoto" data-w="600" data-h="900"></div>
+                <div data-testid="tweetPhoto" data-w="600" data-h="900"></div>
+              </div>
+              <div data-testid="ScrollSnap-nextButtonWrapper" id="hoverNext">
+                <button aria-label="下一步">›</button>
+              </div>
+            </div>
+            <!-- 同一条推文里另一个轮播（没有箭头、永远不会被悬停到）：用来钉住「不吸附」
+                 标记是惰性的 —— 本模块不做 DOM 扫描，不碰没被悬停滚动过的轮播 -->
+            <div id="hoverSpareRow" data-w="978">
+              <div data-testid="ScrollSnap-List" id="hoverSpare" data-w="600">
+                <div data-testid="tweetPhoto" data-w="600" data-h="900"></div>
+                <div data-testid="tweetPhoto" data-w="600" data-h="900"></div>
+              </div>
+            </div>
+            <a href="/alice/status/111">时间</a>
+          </article>
+        </div>
+      </div>
+    </div>
+    <div data-testid="sidebarColumn"></div>
+  </div>
+</body></html>`;
+
+const wHover = createWindow(HTML_HOVER);
+const hoverRoot = wHover.document.documentElement;
+const hoverList = wHover.document.getElementById('hoverList');
+const hoverPrev = wHover.document.getElementById('hoverPrev');
+const hoverNext = wHover.document.getElementById('hoverNext');
+/** 指针事件都派发在箭头**内部**的按钮上：委托监听读的是 `target.closest(箭头)` */
+const hoverOver = (wrapper) =>
+  wrapper
+    .querySelector('button')
+    .dispatchEvent(new wHover.MouseEvent('mouseover', { bubbles: true }));
+const hoverOut = (wrapper) =>
+  wrapper.dispatchEvent(
+    new wHover.MouseEvent('mouseout', { bubbles: true, relatedTarget: wHover.document.body }),
+  );
+
+installScrollStub(hoverList, 1800);
+wHover.eval(script);
+await sleep(200);
+
+expect('轮播悬停滚动默认开启（门控属性）', hoverRoot.dataset.teCarouselHover, 'on');
+// 生效速度写在 html[data-te-carousel-speed]（与 media-cap 的 teMediaBudget 同一类出口）：
+// 门禁读它，不必自己复算一遍「设置 → 生效值」。
+expect('生效速度 = CONFIG 的默认速度', hoverRoot.dataset.teCarouselSpeed, '120');
+
+// 停在「下一个」箭头上：开始滚，列表带上两个标记 —— 常驻的「不吸附」与瞬时的「正在驱动」
+hoverOver(hoverNext);
+expect('悬停箭头时列表被打上瞬时标记（正在驱动）', hoverList.dataset.teCarouselScrolling, '1');
+expect('悬停过的列表被标成常驻「不吸附」（位置停在哪就是哪）', hoverList.dataset.teCarouselFree, '1');
+await sleep(240);
+expect('悬停期间列表缓慢向右滚动', hoverList.scrollLeft > 0, true);
+
+// 移开：位置**留在原地**，瞬时标记摘掉、常驻的「不吸附」留着。这就是用户两条反馈合起来的语义：
+// ① 移开鼠标不能让吸附把刚滚的距离吸回最近那张（缓慢滚动走不满半张图，最近的就是起点）；
+// ② 也不能「补完」到下一张 —— 停下的地方就是用户选的地方。
+hoverOut(hoverNext);
+await sleep(60);
+const stoppedAt = hoverList.scrollLeft;
+await sleep(180);
+expect('移开箭头后停止滚动（位置不回退）', hoverList.scrollLeft, stoppedAt);
+expect('移开后摘掉瞬时标记（平滑滚动交回 X）', hoverList.dataset.teCarouselScrolling, undefined);
+expect('移开后常驻「不吸附」标记仍在（位置不会被吸走）', hoverList.dataset.teCarouselFree, '1');
+
+// 惰性：没被悬停滚动过的轮播保持 X 原生吸附 —— 本模块不做 DOM 扫描，也不碰无关的轮播
+expect('没碰过的轮播不被标成不吸附', wHover.document.getElementById('hoverSpare').dataset.teCarouselFree, undefined);
+
+// 停在「上一个」箭头上：方向相反。先手动把列表挪到中间并解掉上一箭头的禁用态
+// （真机里 X 会在「左边还有内容」时把它启用）。
+hoverList.scrollLeft = 400;
+hoverPrev.querySelector('button').removeAttribute('disabled');
+hoverPrev.querySelector('button').setAttribute('aria-disabled', 'false');
+hoverOver(hoverPrev);
+await sleep(240);
+expect('悬停「上一个」箭头时向左滚动', hoverList.scrollLeft < 400, true);
+hoverOut(hoverPrev);
+
+// 判据是**位置有没有推进**，不是 X 的 disabled / aria-disabled：那个按钮状态是 X 自己
+// 量完滚动范围才写的**派生值**（首屏还没测量、布局重测期间都会滞后），拿它当门禁的代价是
+// 「本来能滚的方向被静默跳过」—— 所以「按钮标成 disabled 但列表还能滚」时仍然要滚。
+// 这条断言就是钉住这个取舍的（真机实测：2 图并排、两格都在视口内时两侧按钮都是 disabled）。
+hoverList.scrollLeft = 0;
+hoverNext.querySelector('button').setAttribute('disabled', '');
+hoverOver(hoverNext);
+await sleep(220);
+expect(
+  '箭头 disabled 但列表能滚时照旧滚动（不拿 X 的派生状态当门）',
+  hoverList.scrollLeft > 0,
+  true,
+);
+hoverOut(hoverNext);
+hoverNext.querySelector('button').removeAttribute('disabled');
+
+// 滚到头：位置被钳住不再推进，连续几帧不动就收手 —— 这就是「到头自然停住」。
+// 「收手」在这里要能被观测到：收手之后外部改位置，循环不会再把它拽回自己的目标。
+hoverList.scrollLeft = 1200; // 滚动桩的上限 = 内容宽 1800 − 列表宽 600
+hoverOver(hoverNext);
+await sleep(260);
+expect('滚到头（位置不再推进）后自动收手', hoverList.scrollLeft, 1200);
+hoverList.scrollLeft = 600;
+await sleep(150);
+expect('收手后循环真的停了（不再把位置拽回目标）', hoverList.scrollLeft, 600);
+expect('到头收手也摘掉瞬时标记', hoverList.dataset.teCarouselScrolling, undefined);
+hoverOut(hoverNext);
+hoverList.scrollLeft = 0;
+
+// 速度滑条：改速度后生效值跟着变，同一段时间滚过的距离随之变化
+setRange(wHover, 'carousel-hover-speed', 400);
+await sleep(30);
+expect('滑条改速度后生效值跟着变', hoverRoot.dataset.teCarouselSpeed, '400');
+hoverOver(hoverNext);
+await sleep(240);
+const fast = hoverList.scrollLeft;
+hoverOut(hoverNext);
+setRange(wHover, 'carousel-hover-speed', 40);
+await sleep(30);
+hoverList.scrollLeft = 0;
+hoverOver(hoverNext);
+await sleep(240);
+const slow = hoverList.scrollLeft;
+hoverOut(hoverNext);
+expect('速度快时同一段时间滚得更远（400 vs 40 px/s）', fast > slow * 2, true);
+
+// 关掉开关：门控属性转 off，之后悬停不再滚动、标记全部清掉（关掉即不留痕）
+toggleSetting(wHover, 'carousel-hover');
+await sleep(60);
+expect('关闭后门控属性转为 off', hoverRoot.dataset.teCarouselHover, 'off');
+expect('关闭后清掉常驻「不吸附」标记（吸附交回 X）', hoverList.dataset.teCarouselFree, undefined);
+hoverList.scrollLeft = 0;
+hoverOver(hoverNext);
+await sleep(200);
+expect('关闭后悬停箭头不再滚动', hoverList.scrollLeft, 0);
+expect('关闭后不写瞬时标记', hoverList.dataset.teCarouselScrolling, undefined);
+expect('关闭后也不写常驻标记', hoverList.dataset.teCarouselFree, undefined);
+hoverOut(hoverNext);
+
+// 数值项的存储：与布尔开关同一套双写（GM + localStorage），key 前缀也一致
+expect(
+  '速度写回存储（与开关同一套 key 前缀）',
+  wHover.localStorage.getItem('twitter-enhancer:carousel-hover-speed'),
+  '40',
+);
+
+// 冷启动 hydrate：存储里有值时，生效值与面板滑条都要按它渲染
+const wHover2 = createWindow(HTML_HOVER);
+wHover2.localStorage.setItem('twitter-enhancer:carousel-hover-speed', '300');
+wHover2.eval(script);
+await sleep(200);
+expect(
+  '按存储恢复速度（数值项也能 hydrate）',
+  wHover2.document.documentElement.dataset.teCarouselSpeed,
+  '300',
+);
+expect('面板滑条显示存储里的值', rangeState(wHover2, 'carousel-hover-speed'), '300');
+
+// RTL：X 的轮播在 RTL 下是镜像的 ——「下一张」= `scrollLeft` 变小（CSSOM 的 RTL 约定：
+// 初始位置在最右、往内容末尾走是负方向）。判据与内容列排版的轮播序号同一套
+// （`getComputedStyle(list).direction`），所以这一格必须有断言，否则阿拉伯语 / 希伯来语
+// 界面上「下一张」会往反方向滚。
+const wRtl = createWindow(
+  HTML_HOVER.replace('id="hoverList" data-w="600"', 'id="hoverList" style="direction:rtl" data-w="600"'),
+);
+const rtlList = wRtl.document.getElementById('hoverList');
+const rtlNext = wRtl.document.getElementById('hoverNext');
+const rtlPrev = wRtl.document.getElementById('hoverPrev');
+const rtlOver = (wrapper) =>
+  wrapper.querySelector('button').dispatchEvent(new wRtl.MouseEvent('mouseover', { bubbles: true }));
+const rtlOut = (wrapper) =>
+  wrapper.dispatchEvent(
+    new wRtl.MouseEvent('mouseout', { bubbles: true, relatedTarget: wRtl.document.body }),
+  );
+installScrollStub(rtlList, 1800, true);
+wRtl.eval(script);
+await sleep(200);
+expect('RTL 容器的方向判据来自计算样式', wRtl.getComputedStyle(rtlList).direction, 'rtl');
+rtlOver(rtlNext);
+await sleep(240);
+expect('RTL 下悬停「下一个」向负方向滚（scrollLeft 变小）', rtlList.scrollLeft < 0, true);
+rtlOut(rtlNext);
+rtlPrev.querySelector('button').removeAttribute('disabled');
+const rtlBefore = rtlList.scrollLeft;
+rtlOver(rtlPrev);
+await sleep(240);
+expect('RTL 下悬停「上一个」滚回来（scrollLeft 变大）', rtlList.scrollLeft > rtlBefore, true);
+rtlOut(rtlPrev);
 
 // ================= 长文（Article）正文不被当成媒体行 =================
 // 真机缺陷（2026-09-17，用户反馈「文章页面，文章无法完整显示」，1440 视口，
@@ -1867,6 +2271,27 @@ expect('推文新样式已移除（样式里不再有 data-te-ui）', cssText.in
 expect('短帖大字号已移除（样式里不再有 data-te-caption）', cssText.includes('data-te-caption'), false);
 expect('导航条搜索框已移除（样式里不再有 .te-search）', cssText.includes('.te-search'), false);
 expect('轮播角标仍挂在 data-te-carousel-index 下', cssText.includes('data-te-carousel-index'), true);
+// 悬停滚动过的轮播必须**永久**关掉吸附（「吸到最近一张」与「缓慢滚动」互斥，见
+// features/carousel-hover.css）：常驻标记负责 scroll-snap-type，瞬时标记负责 scroll-behavior。
+// 空转检查放在同一条断言里 —— 选择器在、声明不在也算失败。
+expect(
+  '悬停滚动过的轮播永久关掉吸附（!important，挂在开关门控下）',
+  cssBlocks.some(
+    (block) =>
+      /data-te-carousel-free/.test(block.selector) &&
+      /scroll-snap-type:\s*none\s*!important/.test(block.body),
+  ),
+  true,
+);
+expect(
+  '驱动期间才压掉平滑滚动（瞬时标记，松手即失效）',
+  cssBlocks.some(
+    (block) =>
+      /data-te-carousel-scrolling/.test(block.selector) &&
+      /scroll-behavior:\s*auto\s*!important/.test(block.body),
+  ),
+  true,
+);
 
 // ================= 主题跟随（features/theme.ts 的窄观察器） =================
 // 主题检测是本项目唯一挂在具体节点上的观察器（裸 MutationObserver，盯 html / body）：

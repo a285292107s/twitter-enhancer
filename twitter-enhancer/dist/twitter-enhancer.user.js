@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         Twitter / X 页面优化
 // @namespace    twitter-enhancer
-// @version      0.0.8
+// @version      0.0.11
 // @author       twitter-enhancer
-// @description  推特（X）网页体验优化：宽时间线 / 媒体高度钳制与单图等比 / 内容列排版（版心、焦点帖、轮播序号）/ 右侧栏显隐，开关在页内右下角设置面板
+// @description  推特（X）网页体验优化：宽时间线 / 媒体高度钳制与单图等比 / 内容列排版（版心、焦点帖、轮播序号）/ 轮播悬停滚动 / 左栏导航项逐项隐藏 / 右侧栏显隐，开关在页内右下角设置面板
 // @license      MIT
 // @icon         data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgd2lkdGg9IjI0IiBoZWlnaHQ9IjI0IiByb2xlPSJpbWciCiAgICAgYXJpYS1sYWJlbD0iVHdpdHRlciAvIFgg6aG16Z2i5LyY5YyWIj48cmVjdCB3aWR0aD0iMjQiIGhlaWdodD0iMjQiIHJ4PSI1LjQiIGZpbGw9IiMwRjE0MTkiIC8+PGcgZmlsbD0iI0ZGRkZGRiI+PHJlY3QgeD0iNCIgeT0iNS42IiB3aWR0aD0iMi40IiBoZWlnaHQ9IjEyLjgiIHJ4PSIxLjIiIC8+PHJlY3QgeD0iOCIgeT0iNS42IiB3aWR0aD0iMTEuOCIgaGVpZ2h0PSIxMi44IiByeD0iMi42IiAvPjwvZz48L3N2Zz4=
 // @homepageURL  https://github.com/a285292107s/twitter-enhancer
@@ -43,10 +43,13 @@
 		tweetPhoto: "[data-testid=\"tweetPhoto\"]",
 		videoPlayer: "[data-testid=\"videoPlayer\"]",
 		scrollSnapList: "[data-testid=\"ScrollSnap-List\"]",
+		carouselPrevButton: "[data-testid=\"ScrollSnap-prevButtonWrapper\"]",
+		carouselNextButton: "[data-testid=\"ScrollSnap-nextButtonWrapper\"]",
 		grokDrawer: "[data-testid=\"GrokDrawer\"]",
 		grokDrawerHeader: "[data-testid=\"GrokDrawerHeader\"]",
 		chatDrawer: "[data-testid=\"chat-drawer-root\"]",
-		actionBar: "[data-testid=\"reply\"],[data-testid=\"retweet\"],[data-testid=\"like\"],[data-testid=\"unlike\"],[data-testid=\"bookmark\"]"
+		actionBar: "[data-testid=\"reply\"],[data-testid=\"retweet\"],[data-testid=\"like\"],[data-testid=\"unlike\"],[data-testid=\"bookmark\"]",
+		navTabAnchor: "[data-testid^=\"AppTabBar_\"]"
 	};
 	var LOGO_SELECTOR = "a[aria-label=\"X\"]";
 	var FLUSH_MS = 120;
@@ -485,6 +488,13 @@
 			actionGap: 32,
 			carouselIndex: true
 		},
+		carousel: {
+			hoverScroll: true,
+			hoverSpeed: 120,
+			speedRange: [40, 400],
+			speedStep: 20
+		},
+		nav: { hideEnabledByDefault: true },
 		settings: {
 			right: 20,
 			gap: 12,
@@ -508,19 +518,25 @@
 		if (value === "false" || value === "off") return false;
 		return null;
 	}
-	async function readFlag(name) {
+	function parseNumber(value) {
+		if (typeof value === "number") return Number.isFinite(value) ? value : null;
+		if (typeof value !== "string" || value.trim() === "") return null;
+		const parsed = Number(value);
+		return Number.isFinite(parsed) ? parsed : null;
+	}
+	async function readSetting(name, parse) {
 		const key = KEY_PREFIX + name;
 		if (gmAvailable()) try {
-			const parsed = parseValue(await _GM_getValue(key, null));
+			const parsed = parse(await _GM_getValue(key, null));
 			if (parsed !== null) return parsed;
 		} catch {}
 		try {
-			return parseValue(localStorage.getItem(key));
+			return parse(localStorage.getItem(key));
 		} catch {
 			return null;
 		}
 	}
-	async function writeFlag(name, value) {
+	async function writeSetting(name, value) {
 		const key = KEY_PREFIX + name;
 		if (gmAvailable()) try {
 			await _GM_setValue(key, value);
@@ -529,9 +545,20 @@
 			localStorage.setItem(key, String(value));
 		} catch {}
 	}
+	async function readFlag(name) {
+		return readSetting(name, parseValue);
+	}
+	async function writeFlag(name, value) {
+		return writeSetting(name, value);
+	}
+	async function readNumber(name) {
+		return readSetting(name, parseNumber);
+	}
+	async function writeNumber(name, value) {
+		return writeSetting(name, value);
+	}
 	function createToggle(spec) {
 		const key = spec.flag ?? spec.id;
-		const display = spec.isEnabled ?? ((value) => value);
 		let value = spec.default;
 		let touched = false;
 		const set = (next) => {
@@ -544,12 +571,13 @@
 		};
 		spec.apply(value);
 		registerSetting({
+			kind: "toggle",
 			id: spec.id,
 			group: spec.group,
 			label: spec.label,
 			description: spec.description,
 			shortcut: spec.shortcut,
-			isEnabled: () => display(value),
+			isEnabled: () => value,
 			toggle: () => set(!value)
 		});
 		readFlag(key).then((stored) => {
@@ -560,7 +588,7 @@
 		});
 		return {
 			id: spec.id,
-			isEnabled: () => display(value),
+			isEnabled: () => value,
 			set,
 			toggle: () => set(!value)
 		};
@@ -1038,11 +1066,10 @@
 		const sidebarToggle = createToggle({
 			id: "sidebar",
 			group: "布局",
-			label: "显示右侧栏",
-			description: "关闭后隐藏右栏，把横向空间让给主列",
+			label: "隐藏右侧栏",
+			description: "开启后隐藏右栏，把横向空间让给主列；关掉则显示右栏并钉在主列右侧 30px",
 			shortcut: "Alt+B",
 			default: CONFIG.sidebar.hiddenByDefault,
-			isEnabled: (hiddenValue) => !hiddenValue,
 			apply: applyHidden
 		});
 		applySidebarGap();
@@ -1064,6 +1091,117 @@
 			sidebarToggle.toggle();
 			event.preventDefault();
 		});
+	}
+	_css("html[data-te-nav-hide=on] [data-te-nav-hidden]{display:none!important}");
+	var ENABLED_ATTR$1 = "teNavHide";
+	var ITEM_ATTR = "teNavHidden";
+	var ID_PREFIX = "nav-hide-";
+	var GROUP = "左栏";
+	var enabled$2 = CONFIG.nav.hideEnabledByDefault;
+	var rows = new Map();
+	function keyOf(row) {
+		const testid = row.getAttribute("data-testid");
+		if (testid) return {
+			attr: "data-testid",
+			value: testid
+		};
+		const href = row.getAttribute("href");
+		if (href) return {
+			attr: "href",
+			value: href
+		};
+		return null;
+	}
+	function slugOf(key) {
+		return (key.attr === "data-testid" ? key.value.replace(/^AppTabBar_/, "").replace(/_(?:Link|Menu)$/, "") : key.value.replace(/^https?:\/\/[^/]+/, "")).replace(/([a-z0-9])([A-Z])/g, "$1-$2").replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase();
+	}
+	function navRows() {
+		const nav = document.querySelector(SEL.navTabAnchor)?.closest("nav");
+		if (!nav) return [];
+		return [...nav.children].filter((child) => child.tagName === "A" || child.tagName === "BUTTON");
+	}
+	function labelOf(row) {
+		const aria = row.getAttribute("aria-label")?.trim();
+		if (aria) return aria;
+		return (row.textContent ?? "").trim();
+	}
+	function applyToKey(key, hidden) {
+		for (const row of navRows()) {
+			if (row.getAttribute(key.attr) !== key.value) continue;
+			if (hidden && enabled$2) row.dataset[ITEM_ATTR] = "1";
+			else delete row.dataset[ITEM_ATTR];
+		}
+	}
+	var frameQueue$3 = createFrameQueue("nav-tabs");
+	function scan() {
+		for (const row of navRows()) {
+			const key = keyOf(row);
+			if (!key) continue;
+			const slug = slugOf(key);
+			if (!slug) continue;
+			const known = rows.get(slug);
+			if (known) {
+				if (known.hidden && enabled$2) row.dataset[ITEM_ATTR] = "1";
+				else delete row.dataset[ITEM_ATTR];
+				continue;
+			}
+			const entry = {
+				key,
+				hidden: false
+			};
+			rows.set(slug, entry);
+			createToggle({
+				id: `${ID_PREFIX}${slug}`,
+				group: GROUP,
+				label: `隐藏「${labelOf(row)}」`,
+				description: "左栏不显示这一项（X 自己的页面与入口不受影响）",
+				default: false,
+				apply: (hidden) => {
+					entry.hidden = hidden;
+					applyToKey(entry.key, hidden);
+				}
+			});
+		}
+	}
+	function scheduleScan() {
+		frameQueue$3.schedule("scan", scan);
+	}
+	function mayAffectNav(node) {
+		if (node.matches?.(SEL.navTabAnchor) || node.querySelector?.(SEL.navTabAnchor)) return true;
+		const nav = node.closest?.("nav");
+		if (!nav) return false;
+		const anchor = document.querySelector(SEL.navTabAnchor);
+		return !!anchor && nav.contains(anchor);
+	}
+	function applyEnabled$2(value) {
+		enabled$2 = value;
+		document.documentElement.dataset[ENABLED_ATTR$1] = value ? "on" : "off";
+		for (const entry of rows.values()) applyToKey(entry.key, entry.hidden);
+	}
+	function enableNavTabs() {
+		createToggle({
+			id: "nav-hide",
+			group: GROUP,
+			label: "隐藏导航项",
+			description: "总开关：下面每一项对应左栏的一个 tab，关掉后左栏恢复原样",
+			default: CONFIG.nav.hideEnabledByDefault,
+			apply: applyEnabled$2
+		});
+		scan();
+		scheduleScan();
+		if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", scheduleScan, { once: true });
+		window.addEventListener("load", scheduleScan, { once: true });
+		onDomChanged(({ added, overflow: hadOverflow }) => {
+			if (hadOverflow) {
+				scheduleScan();
+				return;
+			}
+			for (const node of added) if (mayAffectNav(node)) {
+				scheduleScan();
+				return;
+			}
+		});
+		onRouteChanged(scheduleScan);
 	}
 	var MEDIA_SELECTOR = `${SEL.tweetPhoto},${SEL.videoPlayer}`;
 	var CAROUSEL_SCOPE = SEL.scrollSnapList;
@@ -1114,12 +1252,12 @@
 			reconcileMediaCap();
 		}, RECONCILE_DEBOUNCE);
 	}
-	var frameQueue$1 = createFrameQueue("media-cap");
+	var frameQueue$2 = createFrameQueue("media-cap");
 	var pendingSeeds = new Set();
 	function queueSeed(el) {
 		if (!el.isConnected) return;
 		pendingSeeds.add(el);
-		frameQueue$1.schedule("seeds", runFrameWork$1);
+		frameQueue$2.schedule("seeds", runFrameWork$1);
 	}
 	function runFrameWork$1() {
 		if (!locked || !isActive()) return;
@@ -1371,7 +1509,7 @@
 			if (node.matches(MEDIA_SELECTOR)) pendingSeeds.add(node);
 			for (const media of node.querySelectorAll(MEDIA_SELECTOR)) if (media.isConnected) pendingSeeds.add(media);
 		}
-		if (pendingSeeds.size > 0) frameQueue$1.schedule("seeds", runFrameWork$1);
+		if (pendingSeeds.size > 0) frameQueue$2.schedule("seeds", runFrameWork$1);
 	}
 	function resetMediaCap() {
 		for (const el of document.querySelectorAll(FLAG_SELECTOR)) unlockHost(el);
@@ -1440,13 +1578,13 @@
 	var HERO_ATTR = "teHero";
 	var HERO_CELL_ATTR = "teHeroCell";
 	var HOST_MAX_DEPTH = 6;
-	var enabled = CONFIG.column.enabledByDefault;
+	var enabled$1 = CONFIG.column.enabledByDefault;
 	var carouselIndexOn = CONFIG.column.carouselIndex;
-	var frameQueue = createFrameQueue("content-column");
+	var frameQueue$1 = createFrameQueue("content-column");
 	var pendingArticles = null;
 	var fullScanPending = false;
 	function runFrameWork() {
-		if (!enabled) return;
+		if (!enabled$1) return;
 		if (fullScanPending) {
 			fullScanPending = false;
 			pendingArticles = null;
@@ -1460,7 +1598,7 @@
 	}
 	function scheduleFullScan() {
 		fullScanPending = true;
-		frameQueue.schedule("work", runFrameWork);
+		frameQueue$1.schedule("work", runFrameWork);
 	}
 	function markHero(article, path) {
 		if (!path) return;
@@ -1510,8 +1648,8 @@
 		if (host.dataset[CAROUSEL_ATTR] !== label) host.dataset[CAROUSEL_ATTR] = label;
 	}
 	function scheduleCarouselIndex(list, host) {
-		frameQueue.schedule(list, () => {
-			if (enabled && carouselIndexOn && host.isConnected) updateCarouselIndex(list, host);
+		frameQueue$1.schedule(list, () => {
+			if (enabled$1 && carouselIndexOn && host.isConnected) updateCarouselIndex(list, host);
 		});
 	}
 	function markCarousel(article) {
@@ -1549,7 +1687,7 @@
 			for (const article of node.querySelectorAll?.(TWEET_SELECTOR) ?? []) into.add(article);
 		}
 	}
-	function clearMarks() {
+	function clearMarks$1() {
 		for (const el of document.querySelectorAll("[data-te-hero],[data-te-hero-cell],[data-te-carousel]")) {
 			delete el.dataset[HERO_ATTR];
 			delete el.dataset[HERO_CELL_ATTR];
@@ -1562,11 +1700,11 @@
 	function applyTokens() {
 		document.documentElement.style.setProperty("--te-action-gap", `${CONFIG.column.actionGap}px`);
 	}
-	function applyEnabled(value) {
-		enabled = value;
+	function applyEnabled$1(value) {
+		enabled$1 = value;
 		document.documentElement.dataset.teColumn = value ? "on" : "off";
 		if (value) scheduleFullScan();
-		else clearMarks();
+		else clearMarks$1();
 	}
 	function applyCarouselIndex(value) {
 		carouselIndexOn = value;
@@ -1582,7 +1720,7 @@
 			label: "内容列排版",
 			description: "操作栏收进 764px 版心、焦点帖加结构分隔",
 			default: CONFIG.column.enabledByDefault,
-			apply: applyEnabled
+			apply: applyEnabled$1
 		});
 		createToggle({
 			id: "carousel-index",
@@ -1595,7 +1733,7 @@
 		if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", scheduleFullScan, { once: true });
 		window.addEventListener("load", scheduleFullScan, { once: true });
 		onDomChanged(({ added, overflow: hadOverflow }) => {
-			if (!enabled) return;
+			if (!enabled$1) return;
 			if (hadOverflow) {
 				scheduleFullScan();
 				return;
@@ -1603,17 +1741,197 @@
 			if (added.length === 0) return;
 			if (!pendingArticles) pendingArticles = new Set();
 			collectArticles(added, pendingArticles);
-			frameQueue.schedule("work", runFrameWork);
+			frameQueue$1.schedule("work", runFrameWork);
 		});
 		document.addEventListener("te:layout", () => {
-			if (enabled) scheduleFullScan();
+			if (enabled$1) scheduleFullScan();
 		});
 		onRouteChanged(() => {
-			if (enabled) scheduleFullScan();
+			if (enabled$1) scheduleFullScan();
 		});
 		onTimelineChanged(() => {
-			if (enabled) scheduleFullScan();
+			if (enabled$1) scheduleFullScan();
 		});
+	}
+	function createRange(spec) {
+		const clamp = (value) => Math.min(spec.max, Math.max(spec.min, value));
+		let value = clamp(spec.default);
+		let touched = false;
+		const set = (next) => {
+			const clamped = clamp(next);
+			if (clamped === value) return;
+			touched = true;
+			value = clamped;
+			spec.apply(clamped);
+			writeNumber(spec.id, clamped);
+			notifySettingsChanged();
+		};
+		spec.apply(value);
+		registerSetting({
+			kind: "range",
+			id: spec.id,
+			group: spec.group,
+			label: spec.label,
+			description: spec.description,
+			shortcut: spec.shortcut,
+			min: spec.min,
+			max: spec.max,
+			step: spec.step,
+			getValue: () => value,
+			setValue: set,
+			format: spec.format
+		});
+		readNumber(spec.id).then((stored) => {
+			if (touched || stored === null) return;
+			const clamped = clamp(stored);
+			if (clamped === value) return;
+			value = clamped;
+			spec.apply(clamped);
+			notifySettingsChanged();
+		});
+		return {
+			id: spec.id,
+			get: () => value,
+			set
+		};
+	}
+	_css("html[data-te-carousel-hover=on] [data-te-carousel-free]{scroll-snap-type:none!important}html[data-te-carousel-hover=on] [data-te-carousel-scrolling]{scroll-behavior:auto!important}");
+	var ARROW_SELECTOR = `${SEL.carouselPrevButton},${SEL.carouselNextButton}`;
+	var ROW_MAX_DEPTH = 6;
+	var MAX_FRAME_MS = 50;
+	var STUCK_FRAMES = 3;
+	var CLAMP_TOLERANCE = 1.5;
+	var FREE_ATTR = "teCarouselFree";
+	var SCROLLING_ATTR = "teCarouselScrolling";
+	var FREE_SELECTOR = "[data-te-carousel-free]";
+	var SCROLLING_SELECTOR = "[data-te-carousel-scrolling]";
+	var ENABLED_ATTR = "teCarouselHover";
+	var SPEED_ATTR = "teCarouselSpeed";
+	var enabled = CONFIG.carousel.hoverScroll;
+	var speed = CONFIG.carousel.hoverSpeed;
+	var active = null;
+	var lastTime = 0;
+	var target = 0;
+	var stuckFrames = 0;
+	var frameQueue = createFrameQueue("carousel-hover");
+	function findScrollList(wrapper) {
+		let node = wrapper.parentElement;
+		for (let depth = 0; node && node !== document.body && depth < ROW_MAX_DEPTH; depth += 1) {
+			const list = node.querySelector(SEL.scrollSnapList);
+			if (list && list.children.length > 1) return list;
+			node = node.parentElement;
+		}
+		return null;
+	}
+	function stop() {
+		lastTime = 0;
+		stuckFrames = 0;
+		if (!active) return;
+		delete active.list.dataset[SCROLLING_ATTR];
+		active = null;
+	}
+	function clearMarks() {
+		for (const el of document.querySelectorAll(FREE_SELECTOR)) delete el.dataset[FREE_ATTR];
+		for (const el of document.querySelectorAll(SCROLLING_SELECTOR)) delete el.dataset[SCROLLING_ATTR];
+	}
+	function step() {
+		const current = active;
+		if (!current || !enabled) {
+			stop();
+			return;
+		}
+		if (!current.wrapper.isConnected) {
+			stop();
+			return;
+		}
+		const now = performance.now();
+		const elapsed = lastTime === 0 ? 0 : Math.min(now - lastTime, MAX_FRAME_MS);
+		lastTime = now;
+		target += current.direction * (current.rtl ? -1 : 1) * speed * elapsed / 1e3;
+		current.list.scrollLeft = target;
+		if (Math.abs(current.list.scrollLeft - target) <= CLAMP_TOLERANCE) stuckFrames = 0;
+		else {
+			stuckFrames += 1;
+			if (stuckFrames >= STUCK_FRAMES) {
+				stop();
+				return;
+			}
+		}
+		frameQueue.schedule("step", step);
+	}
+	function start(wrapper) {
+		if (!enabled) return;
+		const list = findScrollList(wrapper);
+		if (!list) return;
+		stop();
+		list.dataset[FREE_ATTR] = "1";
+		list.dataset[SCROLLING_ATTR] = "1";
+		active = {
+			list,
+			wrapper,
+			direction: wrapper.matches(SEL.carouselNextButton) ? 1 : -1,
+			rtl: getComputedStyle(list).direction === "rtl"
+		};
+		target = list.scrollLeft;
+		lastTime = 0;
+		stuckFrames = 0;
+		frameQueue.schedule("step", step);
+	}
+	function onPointerOver(event) {
+		if (!enabled) return;
+		const target = event.target;
+		if (!(target instanceof Element)) return;
+		const wrapper = target.closest(ARROW_SELECTOR);
+		if (!wrapper || wrapper === active?.wrapper) return;
+		start(wrapper);
+	}
+	function onPointerOut(event) {
+		const current = active;
+		if (!current) return;
+		const target_ = event.target;
+		if (!(target_ instanceof Element) || !target_.closest(ARROW_SELECTOR)) return;
+		const related = event.relatedTarget;
+		if (related instanceof Node && current.wrapper.contains(related)) return;
+		stop();
+	}
+	function applyEnabled(value) {
+		enabled = value;
+		document.documentElement.dataset[ENABLED_ATTR] = value ? "on" : "off";
+		if (!value) {
+			stop();
+			clearMarks();
+		}
+	}
+	function applySpeed(value) {
+		speed = value;
+		document.documentElement.dataset[SPEED_ATTR] = String(value);
+	}
+	function enableCarouselHover() {
+		const { hoverScroll, hoverSpeed, speedRange, speedStep } = CONFIG.carousel;
+		createToggle({
+			id: "carousel-hover",
+			group: "内容",
+			label: "轮播悬停滚动",
+			description: "鼠标停在竖图轮播的左右箭头上时缓慢滚动（点击箭头仍是 X 原生的跳一张）",
+			default: hoverScroll,
+			apply: applyEnabled
+		});
+		createRange({
+			id: "carousel-hover-speed",
+			group: "内容",
+			label: "悬停滚动速度",
+			description: "上面的开关生效时，鼠标停在箭头上每一秒滚过的像素",
+			default: hoverSpeed,
+			min: speedRange[0],
+			max: speedRange[1],
+			step: speedStep,
+			format: (value) => `${value} px/s`,
+			apply: applySpeed
+		});
+		document.addEventListener("mouseover", onPointerOver);
+		document.addEventListener("mouseout", onPointerOut);
+		onRouteChanged(stop);
+		onTimelineChanged(stop);
 	}
 	var STYLE_ATTR = "data-te-style";
 	var registry = new Map();
@@ -1675,7 +1993,7 @@
 		registry.set(id, handle);
 		return handle;
 	}
-	_css(":root{--te-set-surface:#fff;--te-set-surface-2:#f7f9f9;--te-set-text:#0f1419;--te-set-text-dim:#536471;--te-set-border:#0000001a;--te-set-hover:#0000000a;--te-set-shadow:0 12px 32px #00000029;--te-set-accent:#1d9bf0;--te-set-track-off:#53647166;--te-set-thumb:#fff;--te-set-scrim:#0006;--te-set-fab-bg:#ffffffd9;--te-set-fab-border:#9fb5c3;--te-set-fab-fg:#0f1419;--te-set-fab-shadow:#65778633 0 0 15px 0, #65778626 0 0 3px 1px}html[data-te-theme=dim]{--te-set-surface:#15202b;--te-set-surface-2:#1e2732;--te-set-text:#e7e9ea;--te-set-text-dim:#8b98a5;--te-set-border:#ffffff1f;--te-set-hover:#ffffff0f;--te-set-shadow:0 12px 32px #0000008c;--te-set-track-off:#8b98a580;--te-set-thumb:#f7f9f9;--te-set-scrim:#0000008c;--te-set-fab-bg:#2d2d2dd9;--te-set-fab-border:#fff3;--te-set-fab-fg:#e7e9ea;--te-set-fab-shadow:#00000073 0 0 15px 0, #0000004d 0 0 3px 1px}html[data-te-theme=dark]{--te-set-surface:#000;--te-set-surface-2:#16181c;--te-set-text:#e7e9ea;--te-set-text-dim:#8b98a5;--te-set-border:#ffffff24;--te-set-hover:#ffffff12;--te-set-shadow:0 12px 32px #000000b3;--te-set-track-off:#8b98a580;--te-set-thumb:#f7f9f9;--te-set-scrim:#0009;--te-set-fab-bg:#2d2d2dd9;--te-set-fab-border:#fff3;--te-set-fab-fg:#e7e9ea;--te-set-fab-shadow:#00000073 0 0 15px 0, #0000004d 0 0 3px 1px}.te-settings-fab{z-index:2147483000;box-sizing:border-box;appearance:none;border:1px solid var(--te-set-fab-border);background:var(--te-set-fab-bg);color:var(--te-set-fab-fg);box-shadow:var(--te-set-fab-shadow);cursor:pointer;justify-content:center;align-items:center;margin:0;padding:0;transition:background-color .18s cubic-bezier(.2,0,0,1),color .18s cubic-bezier(.2,0,0,1),transform .18s cubic-bezier(.2,0,0,1);display:flex;position:fixed}.te-settings-fab:hover{color:var(--te-set-accent)}.te-settings-fab:active{transform:scale(.96)}.te-settings-fab:focus-visible{outline:2px solid var(--te-set-accent);outline-offset:2px}.te-settings-fab[aria-expanded=true]{filter:brightness(.94)}.te-settings-fab svg{width:var(--te-set-fab-icon,32px);height:var(--te-set-fab-icon,32px);display:block}.te-settings-overlay{z-index:2147483100;box-sizing:border-box;background:var(--te-set-scrim);backdrop-filter:blur(2px);justify-content:center;align-items:center;padding:24px;display:none;position:fixed;inset:0}.te-settings-overlay[data-te-settings-open=true]{display:flex}.te-settings-dialog{box-sizing:border-box;overscroll-behavior:contain;border:1px solid var(--te-set-border);background:var(--te-set-surface);width:100%;max-width:420px;max-height:min(560px,100vh - 48px);color:var(--te-set-text);text-align:left;box-shadow:var(--te-set-shadow);border-radius:20px;margin:0;padding:20px 20px 14px;font-family:inherit;font-size:15px;line-height:1.4;animation:.16s cubic-bezier(.2,0,0,1) te-settings-in;overflow-y:auto}.te-settings-dialog:focus{outline:none}@keyframes te-settings-in{0%{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}.te-settings-head{justify-content:space-between;align-items:flex-start;gap:12px;display:flex}.te-settings-heading{min-width:0}.te-settings-title{color:var(--te-set-text);margin:0;font-size:18px;font-weight:700;line-height:1.3}.te-settings-sub{color:var(--te-set-text-dim);margin:2px 0 0;font-size:12px}.te-settings-close{box-sizing:border-box;appearance:none;width:32px;height:32px;color:var(--te-set-text-dim);cursor:pointer;background:0 0;border:0;border-radius:999px;flex:none;justify-content:center;align-items:center;margin:0;padding:0;transition:background-color .18s cubic-bezier(.2,0,0,1),color .18s cubic-bezier(.2,0,0,1);display:flex}.te-settings-close:hover{background:var(--te-set-hover);color:var(--te-set-text)}.te-settings-close:focus-visible{outline:2px solid var(--te-set-accent);outline-offset:2px}.te-settings-close svg{width:16px;height:16px;display:block}.te-settings-group{margin-top:16px}.te-settings-group-title{letter-spacing:.02em;color:var(--te-set-text-dim);margin:0 0 4px;font-size:12px;font-weight:600}.te-settings-row{border-radius:12px;justify-content:space-between;align-items:center;gap:16px;margin:0 -8px;padding:8px;transition:background-color .18s cubic-bezier(.2,0,0,1);display:flex}.te-settings-row:hover{background:var(--te-set-hover)}.te-settings-text{flex-direction:column;gap:2px;min-width:0;display:flex}.te-settings-label{color:var(--te-set-text);align-items:center;gap:6px;font-size:14px;font-weight:600;display:flex}.te-settings-desc{color:var(--te-set-text-dim);font-size:12px}.te-settings-kbd{border:1px solid var(--te-set-border);background:var(--te-set-surface-2);color:var(--te-set-text-dim);border-radius:5px;padding:1px 5px;font-family:inherit;font-size:10px;font-weight:500}.te-settings-switch{box-sizing:border-box;appearance:none;background:var(--te-set-track-off);cursor:pointer;border:0;border-radius:999px;flex:none;width:40px;height:22px;margin:0;padding:0;transition:background-color .18s cubic-bezier(.2,0,0,1);position:relative}.te-settings-switch:after{content:\"\";background:var(--te-set-thumb);border-radius:50%;width:18px;height:18px;transition:transform .18s cubic-bezier(.2,0,0,1);position:absolute;top:2px;left:2px;box-shadow:0 1px 2px #00000040}.te-settings-switch[aria-checked=true]{background:var(--te-set-accent)}.te-settings-switch[aria-checked=true]:after{transform:translate(18px)}.te-settings-switch:focus-visible{outline:2px solid var(--te-set-accent);outline-offset:2px}.te-settings-foot{border-top:1px solid var(--te-set-border);color:var(--te-set-text-dim);margin:14px 0 0;padding-top:12px;font-size:11px}@media (prefers-reduced-motion:reduce){.te-settings-dialog{animation:none}.te-settings-fab,.te-settings-close,.te-settings-row,.te-settings-switch,.te-settings-switch:after{transition:none}}");
+	_css(":root{--te-set-surface:#fff;--te-set-surface-2:#f7f9f9;--te-set-text:#0f1419;--te-set-text-dim:#536471;--te-set-border:#0000001a;--te-set-hover:#0000000a;--te-set-shadow:0 12px 32px #00000029;--te-set-accent:#1d9bf0;--te-set-track-off:#53647166;--te-set-thumb:#fff;--te-set-scrim:#0006;--te-set-fab-bg:#ffffffd9;--te-set-fab-border:#9fb5c3;--te-set-fab-fg:#0f1419;--te-set-fab-shadow:#65778633 0 0 15px 0, #65778626 0 0 3px 1px}html[data-te-theme=dim]{--te-set-surface:#15202b;--te-set-surface-2:#1e2732;--te-set-text:#e7e9ea;--te-set-text-dim:#8b98a5;--te-set-border:#ffffff1f;--te-set-hover:#ffffff0f;--te-set-shadow:0 12px 32px #0000008c;--te-set-track-off:#8b98a580;--te-set-thumb:#f7f9f9;--te-set-scrim:#0000008c;--te-set-fab-bg:#2d2d2dd9;--te-set-fab-border:#fff3;--te-set-fab-fg:#e7e9ea;--te-set-fab-shadow:#00000073 0 0 15px 0, #0000004d 0 0 3px 1px}html[data-te-theme=dark]{--te-set-surface:#000;--te-set-surface-2:#16181c;--te-set-text:#e7e9ea;--te-set-text-dim:#8b98a5;--te-set-border:#ffffff24;--te-set-hover:#ffffff12;--te-set-shadow:0 12px 32px #000000b3;--te-set-track-off:#8b98a580;--te-set-thumb:#f7f9f9;--te-set-scrim:#0009;--te-set-fab-bg:#2d2d2dd9;--te-set-fab-border:#fff3;--te-set-fab-fg:#e7e9ea;--te-set-fab-shadow:#00000073 0 0 15px 0, #0000004d 0 0 3px 1px}.te-settings-fab{z-index:2147483000;box-sizing:border-box;appearance:none;border:1px solid var(--te-set-fab-border);background:var(--te-set-fab-bg);color:var(--te-set-fab-fg);box-shadow:var(--te-set-fab-shadow);cursor:pointer;justify-content:center;align-items:center;margin:0;padding:0;transition:background-color .18s cubic-bezier(.2,0,0,1),color .18s cubic-bezier(.2,0,0,1),transform .18s cubic-bezier(.2,0,0,1);display:flex;position:fixed}.te-settings-fab:hover{color:var(--te-set-accent)}.te-settings-fab:active{transform:scale(.96)}.te-settings-fab:focus-visible{outline:2px solid var(--te-set-accent);outline-offset:2px}.te-settings-fab[aria-expanded=true]{filter:brightness(.94)}.te-settings-fab svg{width:var(--te-set-fab-icon,32px);height:var(--te-set-fab-icon,32px);display:block}.te-settings-overlay{z-index:2147483100;box-sizing:border-box;background:var(--te-set-scrim);backdrop-filter:blur(2px);justify-content:center;align-items:center;padding:24px;display:none;position:fixed;inset:0}.te-settings-overlay[data-te-settings-open=true]{display:flex}.te-settings-dialog{box-sizing:border-box;overscroll-behavior:contain;border:1px solid var(--te-set-border);background:var(--te-set-surface);width:100%;max-width:420px;max-height:min(560px,100vh - 48px);color:var(--te-set-text);text-align:left;box-shadow:var(--te-set-shadow);border-radius:20px;margin:0;padding:20px 20px 14px;font-family:inherit;font-size:15px;line-height:1.4;animation:.16s cubic-bezier(.2,0,0,1) te-settings-in;overflow-y:auto}.te-settings-dialog:focus{outline:none}@keyframes te-settings-in{0%{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}.te-settings-head{justify-content:space-between;align-items:flex-start;gap:12px;display:flex}.te-settings-heading{min-width:0}.te-settings-title{color:var(--te-set-text);margin:0;font-size:18px;font-weight:700;line-height:1.3}.te-settings-sub{color:var(--te-set-text-dim);margin:2px 0 0;font-size:12px}.te-settings-close{box-sizing:border-box;appearance:none;width:32px;height:32px;color:var(--te-set-text-dim);cursor:pointer;background:0 0;border:0;border-radius:999px;flex:none;justify-content:center;align-items:center;margin:0;padding:0;transition:background-color .18s cubic-bezier(.2,0,0,1),color .18s cubic-bezier(.2,0,0,1);display:flex}.te-settings-close:hover{background:var(--te-set-hover);color:var(--te-set-text)}.te-settings-close:focus-visible{outline:2px solid var(--te-set-accent);outline-offset:2px}.te-settings-close svg{width:16px;height:16px;display:block}.te-settings-group{margin-top:16px}.te-settings-group-title{letter-spacing:.02em;color:var(--te-set-text-dim);margin:0 0 4px;font-size:12px;font-weight:600}.te-settings-row{border-radius:12px;justify-content:space-between;align-items:center;gap:16px;margin:0 -8px;padding:8px;transition:background-color .18s cubic-bezier(.2,0,0,1);display:flex}.te-settings-row:hover{background:var(--te-set-hover)}.te-settings-text{flex-direction:column;gap:2px;min-width:0;display:flex}.te-settings-label{color:var(--te-set-text);align-items:center;gap:6px;font-size:14px;font-weight:600;display:flex}.te-settings-desc{color:var(--te-set-text-dim);font-size:12px}.te-settings-kbd{border:1px solid var(--te-set-border);background:var(--te-set-surface-2);color:var(--te-set-text-dim);border-radius:5px;padding:1px 5px;font-family:inherit;font-size:10px;font-weight:500}.te-settings-switch{box-sizing:border-box;appearance:none;background:var(--te-set-track-off);cursor:pointer;border:0;border-radius:999px;flex:none;width:40px;height:22px;margin:0;padding:0;transition:background-color .18s cubic-bezier(.2,0,0,1);position:relative}.te-settings-switch:after{content:\"\";background:var(--te-set-thumb);border-radius:50%;width:18px;height:18px;transition:transform .18s cubic-bezier(.2,0,0,1);position:absolute;top:2px;left:2px;box-shadow:0 1px 2px #00000040}.te-settings-switch[aria-checked=true]{background:var(--te-set-accent)}.te-settings-switch[aria-checked=true]:after{transform:translate(18px)}.te-settings-switch:focus-visible{outline:2px solid var(--te-set-accent);outline-offset:2px}.te-settings-range{box-sizing:border-box;flex-direction:column;flex:none;align-items:flex-end;gap:2px;width:160px;display:flex}.te-settings-range-value{font-variant-numeric:tabular-nums;color:var(--te-set-text-dim);font-size:12px}.te-settings-range-input{box-sizing:border-box;appearance:none;cursor:pointer;background:0 0;width:100%;height:20px;margin:0;padding:0}.te-settings-range-input::-webkit-slider-runnable-track{background:var(--te-set-track-off);border-radius:999px;height:4px}.te-settings-range-input::-webkit-slider-thumb{appearance:none;background:var(--te-set-accent);border:0;border-radius:50%;width:14px;height:14px;margin-top:-5px}.te-settings-range-input::-moz-range-track{background:var(--te-set-track-off);border-radius:999px;height:4px}.te-settings-range-input::-moz-range-thumb{background:var(--te-set-accent);border:0;border-radius:50%;width:14px;height:14px}.te-settings-range-input:focus-visible{outline:2px solid var(--te-set-accent);outline-offset:2px}.te-settings-foot{border-top:1px solid var(--te-set-border);color:var(--te-set-text-dim);margin:14px 0 0;padding-top:12px;font-size:11px}@media (prefers-reduced-motion:reduce){.te-settings-dialog{animation:none}.te-settings-fab,.te-settings-close,.te-settings-row,.te-settings-switch,.te-settings-switch:after{transition:none}}");
 	var ROOT_CLASS = "te-settings-root";
 	var FAB_CLASS = "te-settings-fab";
 	var OVERLAY_CLASS = "te-settings-overlay";
@@ -1790,6 +2108,40 @@
 		});
 		return button;
 	}
+	function buildSwitch(item) {
+		const toggle = document.createElement("button");
+		toggle.type = "button";
+		toggle.className = "te-settings-switch";
+		toggle.setAttribute("role", "switch");
+		toggle.setAttribute("aria-label", item.label);
+		toggle.addEventListener("click", () => {
+			item.toggle();
+			notifySettingsChanged();
+		});
+		return toggle;
+	}
+	function buildRange(item) {
+		const control = document.createElement("div");
+		control.className = "te-settings-range";
+		const readout = document.createElement("span");
+		readout.className = "te-settings-range-value";
+		readout.textContent = item.format(item.getValue());
+		const input = document.createElement("input");
+		input.type = "range";
+		input.className = "te-settings-range-input";
+		input.setAttribute("aria-label", item.label);
+		input.min = String(item.min);
+		input.max = String(item.max);
+		input.step = String(item.step);
+		input.value = String(item.getValue());
+		input.addEventListener("input", () => {
+			item.setValue(Number(input.value));
+			notifySettingsChanged();
+		});
+		control.appendChild(readout);
+		control.appendChild(input);
+		return control;
+	}
 	function buildRow(item) {
 		const row = document.createElement("div");
 		row.className = "te-settings-row";
@@ -1810,17 +2162,8 @@
 		desc.className = "te-settings-desc";
 		desc.textContent = item.description;
 		text.appendChild(desc);
-		const toggle = document.createElement("button");
-		toggle.type = "button";
-		toggle.className = "te-settings-switch";
-		toggle.setAttribute("role", "switch");
-		toggle.setAttribute("aria-label", item.label);
-		toggle.addEventListener("click", () => {
-			item.toggle();
-			notifySettingsChanged();
-		});
 		row.appendChild(text);
-		row.appendChild(toggle);
+		row.appendChild(item.kind === "range" ? buildRange(item) : buildSwitch(item));
 		return row;
 	}
 	function buildBody() {
@@ -1859,8 +2202,22 @@
 		if (!dialog) return;
 		for (const row of dialog.querySelectorAll(".te-settings-row")) {
 			const item = getSettings().find((candidate) => candidate.id === row.dataset.teSetting);
+			if (!item) continue;
+			if (item.kind === "range") {
+				const input = row.querySelector(".te-settings-range-input");
+				const readout = row.querySelector(".te-settings-range-value");
+				if (!input) continue;
+				const value = item.getValue();
+				input.min = String(item.min);
+				input.max = String(item.max);
+				input.step = String(item.step);
+				input.value = String(value);
+				if (readout) readout.textContent = item.format(value);
+				row.dataset.teSettingState = String(value);
+				continue;
+			}
 			const toggle = row.querySelector(".te-settings-switch");
-			if (!item || !toggle) continue;
+			if (!toggle) continue;
 			const on = item.isEnabled();
 			toggle.setAttribute("aria-checked", on ? "true" : "false");
 			row.dataset.teSettingState = on ? "on" : "off";
@@ -1953,7 +2310,7 @@
 		onDomChanged(() => {
 			if (root && !root.isConnected) mount();
 		});
-		onSettingsChanged(() => syncRows());
+		onSettingsChanged(() => renderRows());
 		window.addEventListener("keydown", (event) => {
 			if (event.key !== "Escape" || !opened) return;
 			event.preventDefault();
@@ -1975,12 +2332,20 @@
 			enable: enableSidebar
 		},
 		{
+			name: "nav-tabs",
+			enable: enableNavTabs
+		},
+		{
 			name: "media-cap",
 			enable: enableMediaCap
 		},
 		{
 			name: "content-column",
 			enable: enableContentColumn
+		},
+		{
+			name: "carousel-hover",
+			enable: enableCarouselHover
 		},
 		{
 			name: "settings-panel",
@@ -1996,9 +2361,10 @@
 					currentPageKind,
 					isTimelinePage,
 					getTimelineRoot,
-					settings: () => getSettings().map(({ id, group }) => ({
+					settings: () => getSettings().map(({ id, group, kind }) => ({
 						id,
-						group
+						group,
+						kind
 					})),
 					waitFor,
 					waitForElement

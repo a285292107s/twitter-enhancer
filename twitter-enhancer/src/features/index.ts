@@ -9,8 +9,10 @@
 import { enableTimelineWidth } from './timeline-width';
 import { enableTheme } from './theme';
 import { enableSidebar } from './sidebar';
+import { enableNavTabs } from './nav-tabs';
 import { enableMediaCap } from './media-cap';
 import { enableContentColumn } from './content-column';
+import { enableCarouselHover } from './carousel-hover';
 import { enableSettingsPanel } from './settings-panel';
 
 export interface Feature {
@@ -23,8 +25,10 @@ export const features: Feature[] = [
   { name: 'timeline-width', enable: enableTimelineWidth },
   { name: 'theme', enable: enableTheme },
   { name: 'sidebar', enable: enableSidebar },
+  { name: 'nav-tabs', enable: enableNavTabs },
   { name: 'media-cap', enable: enableMediaCap },
   { name: 'content-column', enable: enableContentColumn },
+  { name: 'carousel-hover', enable: enableCarouselHover },
   // 页内设置面板放最后：先让各功能把开关登记进设置注册表，面板首次渲染就是完整列表
   // （即便顺序变了也只是重绘一次，见 settings-panel.ts 的 renderRows）。
   { name: 'settings-panel', enable: enableSettingsPanel },

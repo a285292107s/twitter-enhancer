@@ -64,7 +64,7 @@ X 的时间线滚动层会被**整层替换**：先挂一个空壳（没有内�
 
 | 模块 | 收敛掉什么 | 规矩 |
 | --- | --- | --- |
-| `lib/toggle.ts` | 每个开关各自手写的「默认值 → 首帧渲染 → `registerSetting` → 异步存储覆盖 → 写盘 → 广播」（收敛时是七个，现为六个） | 新增开关只写 `createToggle({ …, apply })`，**不要**再手写 `registerSetting` + `readFlag`；存储 key 默认等于开关 id |
+| `lib/toggle.ts` | 每个开关各自手写的「默认值 → 首帧渲染 → `registerSetting` → 异步存储覆盖 → 写盘 → 广播」（收敛时是七个；现在布尔开关七个 + 数值滑条一个） | 新增开关只写 `createToggle({ …, apply })`，**不要**再手写 `registerSetting` + `readFlag`；存储 key 默认等于开关 id。**数值型**设置项（面板上的滑条）是同一条协议的数值版：`lib/range.ts` 的 `createRange()`，区间 / 步进 / 读数一并交给它，面板不抄第二份 |
 | `lib/gate.ts` | 「宽列是否生效」的三份判据（属性比较 / 属性 + 实测宽度 / 回调传入），以及 `'teSidebar'`、`'off'` 这类字面量副本 | 功能之间只传布尔值（`isWideTimeline()` / `setWideTimeline()` / `isSidebarHidden()` / `setSidebarHidden()`）；属性名与取值词表是它的私有实现 |
 | `lib/frame-work.ts` | 各处手写的「批次回调只收集、工作合并到下一帧」队列，以及没有 rAF 时的 setTimeout 回退 | 功能用 `createFrameQueue()`；DOM 批次 / 观察器回调里**不做**测量（`getComputedStyle` / `offsetWidth` 同样是测量），只排队 |
 
@@ -87,7 +87,9 @@ X 的时间线滚动层会被**整层替换**：先挂一个空壳（没有内�
   与 `/i/chat`（1187 双栏）交回 X 原生。不要改用「主列当前宽度」判据：SPA 切到 grok 时新主列
   会先以非原生宽度挂载，宽度判据在那一个瞬间会把它钉成 800。
 - **左导航条不写任何样式**：X 自己的 fixed 定位已经与主列左缘对齐（`/home` 与 `/i/grok` 逐像素一致），
-  覆盖它会让两个页面走两套摆放机制。
+  覆盖它会让两个页面走两套摆放机制。（2026-09-21 补：这条说的是**容器** —— 被用户逐个点名的
+  **行**可以隐藏：`features/nav-tabs.ts` 只给那一行写 `display: none`，不碰容器的定位 / 宽度，
+  真机 E2E 断言了隐藏前后 nav 的内联样式完全一致。）
 - **不移动/不重建 React 管理的节点**（无例外：曾经那条 `CONFIG.search.mode = 'move'`
   「把 X 原生搜索框搬进左栏」的路径随导航条搜索框一起删除）。
   自建节点用 `te-` 前缀的 class 与 `data-te-*` 标记，撤销时按标记清理（注意 dataset 驼峰会转成

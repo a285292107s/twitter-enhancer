@@ -63,10 +63,16 @@ const GEOMETRY = {
  * 场景需要别的结构时自己传 HTML，不要改这里（这里一改，几十个场景的基准同时漂）。
  */
 export const HTML = `<!doctype html><html><head></head><body>
+  <div id="logoRow"><a href="/home" aria-label="X">logo</a></div>
+  <!-- 左导航列按真机结构搭（2026-09-21 实测）：logo 在 nav 外面，行是 nav 的 <a>/<button> 子节点；
+       其中 Grok 没有 testid（只能靠 href 认），Premium 的 testid 不是 AppTabBar_ 前缀。 -->
   <nav aria-label="Primary">
-    <a href="/home" aria-label="X">logo</a>
-    <a href="/home">主页</a>
-    <a href="/explore">探索</a>
+    <a data-testid="AppTabBar_Home_Link" href="/home" aria-label="主页">主页</a>
+    <a data-testid="AppTabBar_Explore_Link" href="/explore" aria-label="探索">探索</a>
+    <a href="/i/grok" aria-label="Grok">Grok</a>
+    <a data-testid="premium-signup-tab" href="/i/premium_sign_up" aria-label="Premium">Premium</a>
+    <a data-testid="AppTabBar_Profile_Link" href="/somebody" aria-label="个人资料">个人资料</a>
+    <button data-testid="AppTabBar_More_Menu" aria-label="更多菜单项" type="button">更多</button>
   </nav>
   <div id="row" style="display:flex">
     <div data-testid="primaryColumn" style="width:800px">
@@ -200,6 +206,24 @@ export const settingState = (window, id) =>
   window.document
     .querySelector(`.te-settings-row[data-te-setting="${id}"] .te-settings-switch`)
     ?.getAttribute('aria-checked');
+
+/**
+ * 通过设置面板把某个**数值行**（滑条）拖到指定值：派发 `input` 事件 ——
+ * 与真人拖动走同一条路径（面板监听的正是 input，不是 change）。
+ */
+export const setRange = (window, id, value) => {
+  openSettings(window);
+  const input = window.document.querySelector(
+    `.te-settings-row[data-te-setting="${id}"] .te-settings-range-input`,
+  );
+  input.value = String(value);
+  input.dispatchEvent(new window.Event('input', { bubbles: true }));
+  return input;
+};
+
+/** 读某个数值行的行状态（`data-te-setting-state` 记的是当前值，见 settings-panel.ts） */
+export const rangeState = (window, id) =>
+  window.document.querySelector(`.te-settings-row[data-te-setting="${id}"]`)?.dataset.teSettingState;
 
 /* ------------------------------------------------------------------ *
  * 输出

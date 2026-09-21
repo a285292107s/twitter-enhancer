@@ -24,8 +24,12 @@
  * ## 存储 key 与历史取值语义都不能改
  *
  * key 默认等于 id（历史实现里两者恰好同名），那是用户机器上已经写下的数据。
- * `sidebar` 的存储值是「右栏隐藏」，而面板问的是「显示右侧栏」——方向相反，
- * 用 `isEnabled` 翻转**面板语义**，而不是去翻转存储值。
+ * **存储值的语义同理**：`sidebar` 存的一直是「右栏是否隐藏」，面板文案怎么改都不许动它
+ * （现在面板问的也是「隐藏右侧栏」，两者同向，历史数据照旧可读）。
+ *
+ * 曾经有个 `isEnabled` 钩子专门用来翻转面板语义（当时 sidebar 的面板文案是「显示右侧栏」、
+ * 存储值是「隐藏」）。面板文案改成同向后它的消费者归零，于是删掉 —— 一个没有消费者的扩展点
+ * 只会让下一个人以为「面板与存储可以反向」，而反向是应该靠改文案解决的。
  */
 import { notifySettingsChanged, registerSetting } from './settings';
 import { readFlag, writeFlag } from './store';
@@ -46,18 +50,13 @@ export interface ToggleSpec {
    * 功能在这里写 `html[data-te-*]` 属性 / 重算布局 / 打标记，不要在这里读面板。
    */
   apply: (value: boolean) => void;
-  /**
-   * 面板开关方向：把内部值映射成「开关是否打开」。默认恒等。
-   * 只在存储值语义与面板语义相反时传（当前只有 `sidebar`，见文件头）。
-   */
-  isEnabled?: (value: boolean) => boolean;
   /** 存储 key；默认与 id 相同（显式传参只为将来能分叉） */
   flag?: string;
 }
 
 export interface Toggle {
   readonly id: string;
-  /** 面板语义下的开关状态 */
+  /** 当前开关状态（面板读它来摆 switch） */
   isEnabled(): boolean;
   /** 设为指定值；与当前值相同时什么都不做（幂等，避免多余重算） */
   set(value: boolean): void;
@@ -67,7 +66,6 @@ export interface Toggle {
 
 export function createToggle(spec: ToggleSpec): Toggle {
   const key = spec.flag ?? spec.id;
-  const display = spec.isEnabled ?? ((value: boolean): boolean => value);
   let value = spec.default;
   /**
    * 用户是否已经手动切换过。
@@ -89,12 +87,13 @@ export function createToggle(spec: ToggleSpec): Toggle {
   // 首帧：默认值先渲染一次，再把这一行登记进设置面板
   spec.apply(value);
   registerSetting({
+    kind: 'toggle',
     id: spec.id,
     group: spec.group,
     label: spec.label,
     description: spec.description,
     shortcut: spec.shortcut,
-    isEnabled: () => display(value),
+    isEnabled: () => value,
     toggle: () => set(!value),
   });
 
@@ -108,7 +107,7 @@ export function createToggle(spec: ToggleSpec): Toggle {
 
   return {
     id: spec.id,
-    isEnabled: () => display(value),
+    isEnabled: () => value,
     set,
     toggle: () => set(!value),
   };

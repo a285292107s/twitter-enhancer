@@ -55,10 +55,10 @@ export default defineConfig({
       userscript: {
         name: 'Twitter / X 页面优化',
         namespace: 'twitter-enhancer',
-        version: '0.0.8',
+        version: '0.0.11',
         // 这一行是用户在脚本管理器列表里看到的全部说明，功能集变了要跟着改
         description:
-          '推特（X）网页体验优化：宽时间线 / 媒体高度钳制与单图等比 / 内容列排版（版心、焦点帖、轮播序号）/ 右侧栏显隐，开关在页内右下角设置面板',
+          '推特（X）网页体验优化：宽时间线 / 媒体高度钳制与单图等比 / 内容列排版（版心、焦点帖、轮播序号）/ 轮播悬停滚动 / 左栏导航项逐项隐藏 / 右侧栏显隐，开关在页内右下角设置面板',
         author: 'twitter-enhancer',
         // 图标：assets/icon.svg 内联成 data URI（见上面的 readIcon 注释）。
         // 默认图标是「什么都没有」的白纸，用户在管理器列表里认不出这个脚本。

@@ -37,6 +37,13 @@ export const SEL = {
   videoPlayer: '[data-testid="videoPlayer"]',
   /** 多图轮播的滚动列表 */
   scrollSnapList: '[data-testid="ScrollSnap-List"]',
+  /**
+   * 多图轮播两侧的翻页箭头（竖图轮播「一屏一张」时才可滚、才可见）。
+   * 内含 X 自己的 `<button aria-label="上一个/下一步">`，禁用态写在那个按钮上；
+   * 消费方只有 features/carousel-hover.ts（悬停滚动）。
+   */
+  carouselPrevButton: '[data-testid="ScrollSnap-prevButtonWrapper"]',
+  carouselNextButton: '[data-testid="ScrollSnap-nextButtonWrapper"]',
   /** 右下角 Grok 抽屉容器（设置按钮以它的上缘定位） */
   grokDrawer: '[data-testid="GrokDrawer"]',
   /** Grok 抽屉头（收起态就是那个 55×55 的悬浮按钮，设置按钮镜像它的外观） */
@@ -45,6 +52,19 @@ export const SEL = {
   chatDrawer: '[data-testid="chat-drawer-root"]',
   /** 操作栏：媒体钳制判断「媒体行的终点」时用它 */
   actionBar: '[data-testid="reply"],[data-testid="retweet"],[data-testid="like"],[data-testid="unlike"],[data-testid="bookmark"]',
+  /**
+   * 左导航条的 **tab 锚点** —— 只用来**定位那一条导航列**（取它最近的 `<nav>`），
+   * 不是「行的全集」。2026-09-21 真机实测（同一账号、两种视口）：
+   * - 有 testid 的行：`AppTabBar_Home_Link` / `..._Explore_Link` / `..._Notifications_Link` /
+   *   `..._Follow_Link` / `..._DirectMessage_Link` / `..._Profile_Link` / `..._More_Menu`；
+   * - **没有 testid 的行**：Grok（`/i/grok`）、历史（`/i/history`）、创作者工作室
+   *   （`/i/jf/creators/studio`）—— 只锚前缀会漏掉它们；
+   * - 前缀也不统一：Premium 是 `premium-signup-tab`。
+   * 所以行的判据交给功能自己按**结构**做（那个 nav 的 `<a>` / `<button>` 子节点），
+   * 行的身份回退 testid → href（见 features/nav-tabs.ts）。
+   * 不能锚 `nav[aria-label="Primary"]` —— 那个 aria-label 是**本地化**的（zh-CN 下是「主要」）。
+   */
+  navTabAnchor: '[data-testid^="AppTabBar_"]',
 } as const;
 
 /**

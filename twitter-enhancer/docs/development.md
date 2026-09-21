@@ -26,6 +26,7 @@
    | 知道时间线出现 / 被整层替换（标签页切换） | `lib/timeline.ts` 的 `onTimelineChanged()` |
    | 要一个 X 的选择器 | `lib/selectors.ts` 登记后引用，**不要**在功能里写字面量 |
    | 加一个可持久化的开关 | `lib/toggle.ts` 的 `createToggle()`（面板行 / 存储 / 首帧渲染 / 广播一起包掉） |
+   | 加一个可调的**数值**（滑条） | `lib/range.ts` 的 `createRange()`（同一条协议的数值版；面板行、区间与读数都从这里来，见它的文件头） |
    | 读另一个功能的门控状态（宽列是否生效、右栏是否被隐藏） | `lib/gate.ts`；**不要**自己读写 `html[data-te-*]` 字面量 |
    | 把一批 DOM 变更引起的测量 / 写样式推迟到下一帧 | `lib/frame-work.ts` 的 `createFrameQueue()`（同帧合并 + 无 rAF 时的回退） |
    | 取值来自 CONFIG 的 CSS 规则 | `lib/style-sheet.ts` 的 `createStyleSheet()`（判据见 architecture.md「样式放在哪」） |
@@ -38,12 +39,19 @@
    存储仍走 `src/lib/store.ts`（GM + localStorage 双写，key 前缀 `twitter-enhancer:`，
    key 默认等于开关 id）。**不要**再手写 `registerSetting` + `readFlag` 那一套 ——
    七个开关各抄一遍时，「协议」只存在于七份副本里（见 lib/toggle.ts 文件头）。
+   **数值**设置项（面板上的滑条）走 `src/lib/range.ts` 的 `createRange()`，同一条协议的数值版：
+   它多给面板三样东西（最小值 / 最大值 / 步进）与一个读数 `format(值)` ——
+   面板不抄第二份区间，`config.ts` 改了区间滑条就跟着变。
 5. 在 `scripts/verify.mjs` 补断言。夹具在 `scripts/harness.mjs`（jsdom 布局补偿的桩、实测几何、
    会话辅助、结果收集与输出），场景按 `// ===== 段落名 =====` 分段 —— 不再用「实例N」编号：
    编号会随插入重排，名字才是稳定地址。
    新开关要做两件事：加进 `EXPECTED_SETTINGS`（那是**词汇表回归锁**，只在设置项集合真的变了时
-   才动），以及别的都不用做 —— 「面板的每一行都由设置注册表推导」与「每一行都能翻转并复位」
-   两条属性断言会自动覆盖它（注册表经 `__twitterEnhancer.settings()` 读出来，门禁不抄第二份清单）。
+   才动），以及别的都不用做 —— 「面板的每一行都由设置注册表推导」与「每一行的控件都能改值并复位」
+   两条属性断言会自动覆盖它（注册表经 `__twitterEnhancer.settings()` 读出来，连控件类型 `kind`
+   一起给；门禁按 kind 分支驱动，不抄第二份清单）。
+   **动态登记的设置项**（左栏每个 tab 一行，见 features/nav-tabs.ts）不必进 `EXPECTED_SETTINGS` ——
+   那份词汇表锁的是**静态**集合；动态项的发现规则由它自己的场景断言
+   （`// ===== 左栏导航项逐项隐藏 =====`）钉住：注册出哪几行、slug 怎么派生、标记落在哪一行。
    排版类功能另要满足「不搬节点」契约（拓扑签名 + 元素数量在跑脚本前后一致），
    该段带反向对照，若功能没生效会报失败而不是静默通过。
    注意它的射程：只对「改变推文内部拓扑」的改法有牙齿（那种改法必然让签名变化）；
@@ -55,11 +63,13 @@
 jsdom 回归跑的是打包后的 IIFE，没有模块导出 —— 纯逻辑（页面类型分类的十几条分支、
 `waitFor` 的 `stopIf` 语义）只能靠 DOM 副作用间接观察，分支覆盖不到。因此 `main.ts` 把一组
 **只读纯函数**挂在 `window.__twitterEnhancer` 上（`classifyPath` / `currentPageKind` /
-`isTimelinePage` / `getTimelineRoot` / `settings`（开关 id + 分组）/ `waitFor` /
+`isTimelinePage` / `getTimelineRoot` / `settings`（设置项 id + 分组 + 控件类型）/ `waitFor` /
 `waitForElement`），门禁直接断言它们。
 
 `settings` 是给「面板是设置注册表的纯函数」那条属性断言用的：没有它，门禁只能自己抄一份
 开关清单，那份副本会随每次新增开关过期 —— 于是「面板漏渲染了某个开关」反而测不出来。
+给出 `kind`（布尔开关 / 数值滑条）是为了让门禁**按控件类型**驱动每一行，而不是假定
+「每一行都有一个 switch」。
 
 新增字段前先读这条约束：**只能挂无副作用的查询函数，绝不挂开关或写入口** ——
 脚本的行为入口只有「页内设置面板 + 快捷键」两条，不能因为这个出口多出第三条。
@@ -75,6 +85,10 @@ jsdom 回归跑的是打包后的 IIFE，没有模块导出 —— 纯逻辑（�
 
 也就是说：**其余 24 条接线（路由 / 页面类型 / 时间线整层替换 / resize / visibilitychange /
 DOMContentLoaded / window load / fonts.ready）在 jsdom 里没有任何测试会在它被删掉或写坏时变红。**
+（表里的行号与清单是那时的快照，重跑前先核对。快照之后新增的接线性状：
+`carousel-hover` 的两条 document 委托（`mouseover` / `mouseout`）由门禁的「轮播悬停滚动」场景覆盖；
+`nav-tabs` 的 `onDomChanged`（X 重渲染后补打标记）由「左栏导航项逐项隐藏」场景覆盖；
+它另外三条（`DOMContentLoaded` / `load` / `onRouteChanged`）仍然只有真机 E2E 看得见。）
 它们**不是多余的** —— 多数走的是真实浏览器里才有的路径（tab 切换、视口变化、字体就绪、回前台、SPA 导航），
 jsdom 根本走不到。绿的含义是**未覆盖**，不是不需要。三条结论：
 

@@ -28,7 +28,14 @@
  * 弹窗显隐由 `data-te-settings-open` 属性 + 自身 CSS 控制，不写 X 元素的样式。
  */
 import { CONFIG } from '../config';
-import { getSettings, notifySettingsChanged, onSettingsChanged, type SettingItem } from '../lib/settings';
+import {
+  getSettings,
+  notifySettingsChanged,
+  onSettingsChanged,
+  type RangeSetting,
+  type SettingItem,
+  type ToggleSetting,
+} from '../lib/settings';
 import { onDomChanged } from '../lib/dom-watch';
 import { onRouteChanged } from '../lib/spa-route';
 import { waitForElement } from '../lib/wait-for';
@@ -220,6 +227,53 @@ function buildFab(): HTMLButtonElement {
   return button;
 }
 
+/** 开关行右侧的自绘 switch（状态写在 aria-checked 上，验证脚本与 CSS 都按它工作） */
+function buildSwitch(item: ToggleSetting): HTMLButtonElement {
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'te-settings-switch';
+  toggle.setAttribute('role', 'switch');
+  toggle.setAttribute('aria-label', item.label);
+  toggle.addEventListener('click', () => {
+    // 功能自己生效并持久化，随后同步行状态
+    item.toggle();
+    notifySettingsChanged();
+  });
+  return toggle;
+}
+
+/**
+ * 数值行右侧的滑条 + 读数。
+ * 上下限 / 步进 / 读数文案全部来自设置项本身（见 lib/range.ts）——面板不抄第二份区间，
+ * 否则 config.ts 改了区间、面板还按旧的摆滑块，两处必然漂。
+ * 监听 `input` 而不是 `change`：拖动途中就要生效（`change` 只在松手时触发）。
+ */
+function buildRange(item: RangeSetting): HTMLElement {
+  const control = document.createElement('div');
+  control.className = 'te-settings-range';
+
+  const readout = document.createElement('span');
+  readout.className = 'te-settings-range-value';
+  readout.textContent = item.format(item.getValue());
+
+  const input = document.createElement('input');
+  input.type = 'range';
+  input.className = 'te-settings-range-input';
+  input.setAttribute('aria-label', item.label);
+  input.min = String(item.min);
+  input.max = String(item.max);
+  input.step = String(item.step);
+  input.value = String(item.getValue());
+  input.addEventListener('input', () => {
+    item.setValue(Number(input.value));
+    notifySettingsChanged();
+  });
+
+  control.appendChild(readout);
+  control.appendChild(input);
+  return control;
+}
+
 /** 开关行：左侧名称 / 说明 / 快捷键，右侧自绘 switch */
 function buildRow(item: SettingItem): HTMLElement {
   const row = document.createElement('div');
@@ -245,19 +299,8 @@ function buildRow(item: SettingItem): HTMLElement {
   desc.textContent = item.description;
   text.appendChild(desc);
 
-  const toggle = document.createElement('button');
-  toggle.type = 'button';
-  toggle.className = 'te-settings-switch';
-  toggle.setAttribute('role', 'switch');
-  toggle.setAttribute('aria-label', item.label);
-  toggle.addEventListener('click', () => {
-    // 功能自己生效并持久化，随后同步行状态
-    item.toggle();
-    notifySettingsChanged();
-  });
-
   row.appendChild(text);
-  row.appendChild(toggle);
+  row.appendChild(item.kind === 'range' ? buildRange(item) : buildSwitch(item));
   return row;
 }
 
@@ -299,13 +342,33 @@ function renderRows(): void {
   syncRows();
 }
 
-/** 同步每个开关的当前状态（面板点击与页面快捷键都会走到这里） */
+/**
+ * 同步每个设置项当前的状态（面板点击与页面快捷键都会走到这里）。
+ *
+ * 行状态标记 `data-te-setting-state`：开关行是 `on` / `off`（CSS 与验证脚本都按它工作），
+ * 数值行是**当前值**（读数本身就在旁边，标记给验证脚本用）。
+ */
 function syncRows(): void {
   if (!dialog) return;
   for (const row of dialog.querySelectorAll<HTMLElement>('.te-settings-row')) {
     const item = getSettings().find((candidate) => candidate.id === row.dataset.teSetting);
+    if (!item) continue;
+    if (item.kind === 'range') {
+      const input = row.querySelector<HTMLInputElement>('.te-settings-range-input');
+      const readout = row.querySelector<HTMLElement>('.te-settings-range-value');
+      if (!input) continue;
+      const value = item.getValue();
+      // 区间与步进也一起同步：注册表是唯一事实，面板只是它的渲染
+      input.min = String(item.min);
+      input.max = String(item.max);
+      input.step = String(item.step);
+      input.value = String(value);
+      if (readout) readout.textContent = item.format(value);
+      row.dataset.teSettingState = String(value);
+      continue;
+    }
     const toggle = row.querySelector<HTMLButtonElement>('.te-settings-switch');
-    if (!item || !toggle) continue;
+    if (!toggle) continue;
     const on = item.isEnabled();
     toggle.setAttribute('aria-checked', on ? 'true' : 'false');
     row.dataset.teSettingState = on ? 'on' : 'off';
@@ -426,8 +489,11 @@ export function enableSettingsPanel(): void {
     if (root && !root.isConnected) mount();
   });
 
-  // 面板点击或页面快捷键改了开关 → 同步开关状态
-  onSettingsChanged(() => syncRows());
+  // 面板点击或页面快捷键改了开关 → 同步开关状态。
+  // 走 renderRows 而不是 syncRows：设置项可能**动态**出现（左栏的每个 tab 是一行，
+  // 见 features/nav-tabs.ts），renderRows 只在 id 列表真的变了时重建开关行 ——
+  // 拖动滑条这一类同 id 的刷新仍然是只同步状态，不会把正在拖的 input 换掉。
+  onSettingsChanged(() => renderRows());
 
   // Esc 关闭。捕获阶段处理并拦住冒泡，避免同一次 Esc 又去关 X 自己的浮层
   window.addEventListener(

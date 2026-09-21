@@ -92,6 +92,34 @@ export const CONFIG: {
     /** 多图轮播在媒体右上角显示「3/4」序号（独立开关 `carousel-index` 的默认值） */
     carouselIndex: boolean;
   };
+  /**
+   * 多图轮播的悬停滚动（详见 features/carousel-hover.ts）。
+   * 竖图轮播的左右箭头原本是「点一下跳一张」，这里改成「鼠标停在箭头上就缓慢滚动」。
+   */
+  carousel: {
+    /** 是否默认开启（页内设置面板可切换） */
+    hoverScroll: boolean;
+    /** 悬停滚动速度（px/s）：面板滑条的初始值 */
+    hoverSpeed: number;
+    /**
+     * 速度滑条的可调区间（px/s）：下限要「看得出在动」，上限要「不至于一眨眼跳过去」。
+     * 2026-09-21 实测：竖图轮播一张图的宽度约 400–600px，40px/s 走完一张要 10s 以上，
+     * 400px/s 约 1.2s —— 就是「慢」与「快」两端。
+     */
+    speedRange: [number, number];
+    /** 速度滑条步进（px/s） */
+    speedStep: number;
+  };
+  /**
+   * 左侧导航栏逐项隐藏（详见 features/nav-tabs.ts）。
+   *
+   * 面板里每个 tab 一行开关，**tab 清单是从 DOM 发现的**（X 的 tab 集合随账号 / 语言 / 灰度变），
+   * 所以这里只有总开关的默认值，没有清单 —— 清单写死在配置里必然会与真机漂。
+   */
+  nav: {
+    /** 「隐藏导航项」总开关的默认值（每个 tab 自己的开关默认都是「不隐藏」） */
+    hideEnabledByDefault: boolean;
+  };
   /** 页内设置面板（右下角设置按钮 + 弹窗，取代旧版油猴菜单开关） */
   settings: {
     /** 设置按钮距视口右边（px）：与 X 的 Grok / 私信悬浮按钮同列（2026-09-13 实测 20） */
@@ -137,6 +165,15 @@ export const CONFIG: {
     enabledByDefault: true,
     actionGap: 32,
     carouselIndex: true,
+  },
+  carousel: {
+    hoverScroll: true,
+    hoverSpeed: 120,
+    speedRange: [40, 400],
+    speedStep: 20,
+  },
+  nav: {
+    hideEnabledByDefault: true,
   },
   settings: {
     right: 20,

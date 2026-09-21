@@ -1,0 +1,18 @@
+/**
+ * 左栏导航项隐藏（配合 features/nav-tabs.ts）。
+ *
+ * 只隐藏被逐个点名的**行**：`display: none` 打在 tab 自己身上 —— 真机实测（2026-09-21）
+ * tab 就是 `<nav role="navigation">` 的直接子节点，行高 50、`display: flex`，
+ * 行本身就是那个 `<a>` / `<button>`，没有额外的包裹层要处理。
+ *
+ * **导航条容器一个字节都不碰**：`features/sidebar.ts` 的 rail 一节记着为什么 ——
+ * 左栏的 fixed 定位与宽度由 X 自己算（覆盖它会让 /home 与 /i/grok 走两套摆放机制）。
+ * 把行从布局里去掉只影响 X 自己的堆叠结果，不引入第二套摆放机制。
+ *
+ * `!important`：我们压的是 X 自己给的 `display: flex`，表达「这一行由用户点名隐藏」
+ * 比靠特异度斗智更稳。门控挂在 `html[data-te-nav-hide='on']` 下：总开关一关，
+ * 所有行立刻回来（JS 侧同时把标记全摘掉，不留痕）。
+ */
+html[data-te-nav-hide='on'] [data-te-nav-hidden] {
+  display: none !important;
+}

@@ -10,27 +10,55 @@
  * 状态刷新：开关可能从面板点击切换，也可能从页面快捷键（Alt+B）切换，
  * 两条路径都经过 notifySettingsChanged()，面板据此同步开关的 aria-checked。
  *
- * **新增开关不要直接调 registerSetting**：走 `lib/toggle.ts` 的 `createToggle()` ——
- * 它把「默认值 / 异步存储读取 / 写盘 / 面板刷新」和这里的登记一起包成一条协议。
- * 本模块只负责「登记 + 广播」这一层，面板是它唯一的消费者。
+ * **新增开关不要直接调 registerSetting**：走 `lib/toggle.ts` 的 `createToggle()`（布尔）
+ * 或 `lib/range.ts` 的 `createRange()`（数值）—— 它们把「默认值 / 异步存储读取 / 写盘 /
+ * 面板刷新」和这里的登记一起包成一条协议。本模块只负责「登记 + 广播」这一层，
+ * 面板是它唯一的消费者。
  */
 
-export interface SettingItem {
+/** 所有设置项共有的部分 */
+export interface SettingBase {
   /** 稳定 id：同时用作面板 DOM 的 data-te-setting 与验证脚本的锚点 */
   id: string;
   /** 分组小标题：同名分组在面板里合并成一段（顺序按首次出现） */
   group: string;
-  /** 开关名 */
+  /** 设置名 */
   label: string;
   /** 一句话说明「开了会怎样」，不写「是否…」式问句 */
   description: string;
   /** 键盘快捷键提示（可选，如 'Alt+B'） */
   shortcut?: string;
+}
+
+/** 布尔开关行：面板画一个 switch，状态写在 aria-checked 上（取值来自 lib/toggle.ts） */
+export interface ToggleSetting extends SettingBase {
+  kind: 'toggle';
   /** 当前是否开启 */
   isEnabled: () => boolean;
   /** 切换开关（功能自己负责生效与持久化） */
   toggle: () => void;
 }
+
+/** 数值行：面板画一条滑条 + 读数（取值来自 lib/range.ts） */
+export interface RangeSetting extends SettingBase {
+  kind: 'range';
+  min: number;
+  max: number;
+  step: number;
+  /** 当前值（面板据此摆滑块） */
+  getValue: () => number;
+  /** 设定新值（功能自己负责生效与持久化） */
+  setValue: (value: number) => void;
+  /** 读数文案（滑块旁边显示什么，如 `120 px/s`） */
+  format: (value: number) => string;
+}
+
+/**
+ * 设置项 = 布尔开关 | 数值行。
+ * 用 `kind` 判别而不是「有没有某个字段」：面板与验证脚本都要按控件类型分支，
+ * 判别字段让「新控件忘了渲染」在类型层就报出来。
+ */
+export type SettingItem = ToggleSetting | RangeSetting;
 
 const items: SettingItem[] = [];
 const listeners = new Set<() => void>();

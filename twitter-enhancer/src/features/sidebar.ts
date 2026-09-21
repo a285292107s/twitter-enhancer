@@ -84,8 +84,8 @@ function applySidebarGap(): void {
  * 右栏隐藏开关的当前值 —— 与 createToggle 同步的镜像（理由见 timeline-width.ts 同类注释）。
  *
  * 它（连同存储 key `sidebar`）的语义是「隐藏」，从旧版起就是这么写的；
- * 设置面板问的是「显示右侧栏」，方向由 createToggle 的 `isEnabled` 翻转 ——
- * 存储值语义不能改，那是用户机器上已经写下的数据。
+ * 2026-09-21 起面板文案也改成「隐藏右侧栏」（原先面板问「显示右侧栏」、方向相反，
+ * 由 createToggle 的 `isEnabled` 翻转）。现在两者同向，历史存储值照旧可读。
  */
 let hidden = CONFIG.sidebar.hiddenByDefault;
 
@@ -105,12 +105,10 @@ export function enableSidebar(): void {
   const sidebarToggle = createToggle({
     id: 'sidebar',
     group: '布局',
-    label: '显示右侧栏',
-    description: '关闭后隐藏右栏，把横向空间让给主列',
+    label: '隐藏右侧栏',
+    description: '开启后隐藏右栏，把横向空间让给主列；关掉则显示右栏并钉在主列右侧 30px',
     shortcut: 'Alt+B',
     default: CONFIG.sidebar.hiddenByDefault,
-    // 存储值语义是「隐藏」，面板问的是「显示」—— 方向相反，只在面板侧翻转
-    isEnabled: (hiddenValue) => !hiddenValue,
     apply: applyHidden,
   });
 
