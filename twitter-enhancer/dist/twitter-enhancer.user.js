@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Twitter / X 页面优化
 // @namespace    twitter-enhancer
-// @version      0.0.7
+// @version      0.0.8
 // @author       twitter-enhancer
 // @description  推特（X）网页体验优化：宽时间线 / 媒体高度钳制与单图等比 / 内容列排版（版心、焦点帖、轮播序号）/ 右侧栏显隐，开关在页内右下角设置面板
 // @license      MIT
@@ -1176,6 +1176,21 @@
 		}
 		return el === host ? wrappers : [];
 	}
+	function innerWrappers(media) {
+		const wrappers = [];
+		for (const inner of media.querySelectorAll(MEDIA_SELECTOR)) {
+			if (inner.closest(CAROUSEL_SCOPE)) continue;
+			const chain = [];
+			let el = inner.parentElement;
+			while (el && el !== media && chain.length < 24) {
+				if (hasContentSibling(el, inner)) break;
+				chain.push(el);
+				el = el.parentElement;
+			}
+			if (el === media) wrappers.push(...chain);
+		}
+		return wrappers;
+	}
 	function hasContentSibling(container, carrier) {
 		for (const child of container.children) {
 			if (child.contains(carrier)) continue;
@@ -1196,7 +1211,7 @@
 			markScriptSized(el);
 		};
 		for (const box of [media, ...media.querySelectorAll(MEDIA_SELECTOR)]) pinBox(box);
-		for (const el of wrappers) {
+		for (const el of [...wrappers, ...innerWrappers(media)]) {
 			if (/calc|%/.test(el.style.paddingBottom ?? "")) writeInline(el, "padding-bottom", "0px");
 			pinBox(el);
 		}

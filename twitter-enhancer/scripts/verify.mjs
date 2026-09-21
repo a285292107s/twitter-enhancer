@@ -1345,6 +1345,87 @@ expect(
   '',
 );
 
+// 真机缺陷（2026-09-21，x.com/ZZZ_JP/status/2101884122712916409，1381×911 视口 / 978 宽列）：
+// 视频文件是 1080×1920（9:16），**封面**却是 1200×1200 的方图 —— X 按封面把比例盒写成
+// `padding-bottom: 100%`（高 = 宽），外套一层 overflow:hidden，播放器绝对定位填在里面；
+// 那个比例盒是「绝对定位层」的**兄弟**，不在媒体盒 → 播放器的祖先路径上。
+// 旧实现只钉媒体盒（tweetPhoto）与盒内播放器（videoPlayer），中间这几层没钉：宽度跟着
+// 缩到 332、高度仍按「100% 宽度」算成 332，overflow:hidden 把 591 高的播放器裁成 332 ——
+// 用户看到「视频只显示一半」（真机实测可见 332/591 = 56%，卡片下半整块黑）。
+// 同一页实测：关掉「单图等比」走钳制路径时可见 100%（祖先链会把它一起压）——
+// 所以这条缺陷只坏在等比这条路径上，夹具也只钉这条路径。
+const HTML_POSTER_MISMATCH = `<!doctype html><html><head></head><body>
+  <nav aria-label="Primary"><a href="/home">主页</a></nav>
+  <div id="row" style="display:flex">
+    <div data-testid="primaryColumn" style="width:800px">
+      <div style="width:100%">
+        <div data-testid="cellInnerDiv" data-w="978" data-h="1000">
+          <div id="pmOuter" data-w="944" data-h="944">
+            <div id="pmPhoto" data-testid="tweetPhoto" data-w="944" data-h="944">
+              <div id="pmBox" data-w="944" data-h="944">
+                <div id="pmClip" data-w="944" data-h="944" style="overflow: hidden">
+                  <div id="pmRatio" data-w="944" data-h="944" style="padding-bottom: 100%"></div>
+                  <div id="pmAbs" data-w="944" data-h="944" style="position: absolute; top: 0px; left: 0px; right: 0px; bottom: 0px">
+                    <div data-testid="placementTracking" id="pmTrack" data-w="944" data-h="944" style="position: absolute; top: 0px; left: 0px; right: 0px; bottom: 0px">
+                      <div data-testid="videoPlayer" id="pmPlayer" data-w="944" data-h="944"><video id="pmVideo"></video></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div data-testid="sidebarColumn"></div>
+  </div>
+</body></html>`;
+
+const wPoster = createWindow(HTML_POSTER_MISMATCH);
+// jsdom 不解码媒体：给视频 1080×1920。「封面是方图」这件事由夹具结构表达（pmRatio 的 100%）
+const pmVideo = wPoster.document.getElementById('pmVideo');
+Object.defineProperty(pmVideo, 'videoWidth', { configurable: true, value: 1080 });
+Object.defineProperty(pmVideo, 'videoHeight', { configurable: true, value: 1920 });
+wPoster.eval(script);
+await sleep(240);
+const pmBudget = budgetOf(wPoster);
+const pmWidth = `${Math.round((pmBudget * 1080) / 1920)}px`;
+const pmEl = (id) => wPoster.document.getElementById(id);
+expect(
+  '封面比例 ≠ 视频比例：媒体盒按视频固有比例钉住',
+  `${pmEl('pmPhoto').style.width}×${pmEl('pmPhoto').style.height}`,
+  `${pmWidth}×${pmBudget}px`,
+);
+// 媒体盒 → 播放器之间的每一层都必须被钉到预算高：漏掉任何一层，那一层的高度就仍由兄弟
+// 比例盒（100% 宽度）决定，overflow:hidden 就会把播放器裁成方形
+for (const id of ['pmBox', 'pmClip', 'pmAbs', 'pmTrack']) {
+  expect(
+    `封面比例 ≠ 视频比例：「${id}」被一起钉到预算高（不再裁播放器）`,
+    pmEl(id).style.height,
+    `${pmBudget}px`,
+  );
+}
+expect(
+  '封面比例 ≠ 视频比例：盒内播放器被钉成同一尺寸',
+  `${pmEl('pmPlayer').style.width}×${pmEl('pmPlayer').style.height}`,
+  `${pmWidth}×${pmBudget}px`,
+);
+expect(
+  '封面比例 ≠ 视频比例：媒体盒之上的包裹层仍按宽度收（同一条链）',
+  pmEl('pmOuter').style.width,
+  pmWidth,
+);
+// 关掉等比 → 只还原我们写过的属性：X 自己的 overflow 与兄弟比例盒必须原样留着
+toggleSetting(wPoster, 'media-fit');
+await sleep(60);
+expect('关闭等比后裁剪层保留 X 自己的 overflow', pmEl('pmClip').style.overflow, 'hidden');
+expect(
+  '关闭等比后 X 的兄弟比例盒原样保留（我们从不碰它）',
+  pmEl('pmRatio').getAttribute('style'),
+  'padding-bottom: 100%',
+);
+expect('关闭等比后等比标记从媒体盒内清掉', pmEl('pmPhoto').dataset.teMediaFit, undefined);
+
 // ================= 已钳行里又长出一张图（轮播成型）走增量路径 =================
 // 旧版增量路径分两套：新增节点的 applyOne 撞上 `media.closest(FLAG_SELECTOR)` 会直接返回，
 // 于是「宿主里从 1 张图变成 2 张图（轮播成型）」这类情况在增量路径上被漏掉，只能等下一次

@@ -279,6 +279,50 @@ function mediaWrappers(host: HTMLElement, media: HTMLElement): HTMLElement[] {
 }
 
 /**
+ * 媒体盒**内部**的包裹层：媒体盒 → 「盒内嵌套的媒体元素」之间的每一层。
+ *
+ * 与 mediaWrappers 上下对称（那个管宿主 → 媒体盒，这个管媒体盒 → 盒内播放器）。
+ *
+ * 为什么必须收集（真机实测 2026-09-21，x.com/ZZZ_JP/status/2101884122712916409，
+ * 1381×911 视口 / 978 宽列）：这条推文的**视频文件**是 1080×1920（9:16），但**封面**
+ * 是 1200×1200 的方图，X 于是按封面把比例盒写成 `padding-bottom: 100%`（高 = 宽），
+ * 外套一层 `overflow: hidden`，播放器绝对定位（inset: 0）填在里面：
+ *
+ *   tweetPhoto（媒体盒）            944×944
+ *   └ div                            ← 高度来自内容
+ *     └ div（overflow: hidden）      ← 高度来自内容（= 兄弟比例盒）
+ *       ├ div padding-bottom: 100%   ← 方盒（封面比例），**兄弟**而非祖先
+ *       └ div（absolute, inset: 0）→ placementTracking → videoPlayer
+ *
+ * 旧实现只钉媒体盒（tweetPhoto）与盒内媒体元素（videoPlayer），中间这几层没钉：
+ * 宽度跟着我们缩到 332，高度仍按「100% 宽度」算成 332，`overflow: hidden` 把 591 高的
+ * 播放器裁成 332 —— 用户看到「视频只显示一半」（可见 332/591 = 56%，卡片下半整块黑）。
+ * 只钉**祖先路径**上的这几层就够闭合：它们有了显式高度后容器高度不再由兄弟比例盒决定，
+ * 播放器（同样 591）就不再被裁（比例盒是空的装饰盒，维持原样即可）。
+ *
+ * 与 applyCap 的祖先链同一套结构判据（hasContentSibling）：并排着别的内容
+ * （文字 / 媒体容器之外的图片）的那一层不压 —— 保守的代价只是少压一层（留一点空白），
+ * 反过来误判的代价是把 X 放进来的别的块一起压瘪。
+ * 轮播内部的媒体不参与：格宽由「行高 × 格比例」推出，由 media-cap 的宿主路径统一处理。
+ */
+function innerWrappers(media: HTMLElement): HTMLElement[] {
+  const wrappers: HTMLElement[] = [];
+  for (const inner of media.querySelectorAll<HTMLElement>(MEDIA_SELECTOR)) {
+    if (inner.closest(CAROUSEL_SCOPE)) continue;
+    const chain: HTMLElement[] = [];
+    let el = inner.parentElement;
+    while (el && el !== media && chain.length < 24) {
+      if (hasContentSibling(el, inner)) break;
+      chain.push(el);
+      el = el.parentElement;
+    }
+    // 祖先链没接到媒体盒（结构异常）：这一支一层都不压，避免误伤无关元素
+    if (el === media) wrappers.push(...chain);
+  }
+  return wrappers;
+}
+
+/**
  * 「纯包裹层」判据：容器里除了承载这条媒体链的那一支，不能**并排着别的内容**。
  *
  * 为什么需要（2026-09-18 用户实测反馈「推文较长时，也会显示异常」，标本
@@ -320,10 +364,11 @@ function hasContentSibling(container: HTMLElement, carrier: Element): boolean {
  * 链上更外层的包裹仍是整列宽 —— 用户实测看到的正是「包裹图片的容器比图片宽出一大截」，
  * 在暗色下那块空盒会显成一个白色方块。
  *
- * **中间包裹层一起收**（`wrappers`）：窄媒体被 X 逐层 shrink-wrap 时 `findHost` 会越过
- * 这些层抬到整行，它们于是落在宿主内部、逃出 `run` —— 见 mediaWrappers 注释。
- * 判据是「媒体到宿主之间的每一层」，与宿主定位无关，所以两种形态（宿主紧贴媒体 /
- * 宿主被窄包裹层隔开）都闭合。
+ * **中间包裹层一起收**（`wrappers` + `innerWrappers`）：窄媒体被 X 逐层 shrink-wrap 时
+ * `findHost` 会越过这些层抬到整行，它们于是落在宿主内部、逃出 `run` —— 见 mediaWrappers
+ * 注释；媒体盒**内部**还有一段（媒体盒 → 盒内播放器），X 的视频比例盒就长在那里，
+ * 见 innerWrappers 注释。判据是「媒体与宿主之间的每一层」和「媒体盒与盒内媒体之间的
+ * 每一层」，与宿主定位无关，所以两种形态（宿主紧贴媒体 / 宿主被窄包裹层隔开）都闭合。
  */
 function applyFit(
   run: HTMLElement[],
@@ -357,8 +402,13 @@ function applyFit(
   for (const box of [media, ...media.querySelectorAll<HTMLElement>(MEDIA_SELECTOR)]) {
     pinBox(box);
   }
-  /** 中间包裹层：常带 X 自己的比例盒 padding，一样归零并钉住 */
-  for (const el of wrappers) {
+  /**
+   * 中间包裹层（**上下两段一起收**）：宿主 → 媒体盒见 `wrappers`/mediaWrappers，
+   * 媒体盒 → 盒内嵌套的播放器见 `innerWrappers`。两段都常带 X 自己的比例盒 padding，
+   * 一并归零 —— 只收其中一段，另一段就会把钉好的盒子裁掉（2026-09-21 实测，
+   * 见 innerWrappers 注释）。
+   */
+  for (const el of [...wrappers, ...innerWrappers(media)]) {
     if (/calc|%/.test(el.style.paddingBottom ?? '')) {
       writeInline(el, 'padding-bottom', '0px');
     }
