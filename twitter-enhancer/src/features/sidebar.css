@@ -1,14 +1,3 @@
-/**
- * 右侧栏隐藏。
- *
- * 纯 CSS 属性开关（html[data-te-sidebar='off']），可 Alt+B 切换，不删除节点。
- * 腾出的空间交给主列（宽时间线铺满 X 内容区，与 /i/grok 一致，见 timeline-width.ts 头部）：
- * 居中会把主列左缘推开、左导航条跟着偏移，切到 Grok 页时整页横移。
- *
- * 曾经包含「搜索框迁移到左导航条」的样式（.te-search-* / 图标条断点），
- * 该功能已按用户要求移除，这里只剩右栏显隐。
- */
-
 html[data-te-sidebar='off'] [data-testid='sidebarColumn'] {
   display: none !important;
 }

@@ -79,13 +79,13 @@ https://raw.githubusercontent.com/a285292107s/twitter-enhancer/master/twitter-en
 ## 开发
 
 技术栈：Vite + [vite-plugin-monkey](https://github.com/lisonge/vite-plugin-monkey) + TypeScript，
-源码与注释均为中文。产物 `twitter-enhancer/dist/twitter-enhancer.user.js` 是**入库**的
-（脚本管理器可以直接同步它）。
+源码为中文；代码里不写注释，实现说明在 `twitter-enhancer/docs/`。产物
+`twitter-enhancer/dist/twitter-enhancer.user.js` 是**入库**的（脚本管理器可以直接同步它）。
 
 ```bash
 cd twitter-enhancer
 npm install
-npm run verify      # 交付前必跑：tsc + 构建 + jsdom 回归（380 项）
+npm run verify      # 交付前必跑：tsc + 构建 + jsdom 回归（386 项）
 npm run dev         # 只重建 dist（vite build --watch）
 npm run e2e:real    # 真机几何 E2E：headless 独立 profile 打开真实 x.com（117 项）
 ```
@@ -98,7 +98,7 @@ npm run e2e:real    # 真机几何 E2E：headless 独立 profile 打开真实 x.
 | 层 | 覆盖 | 命令 |
 | --- | --- | --- |
 | 类型 + 构建 | `tsc` 严格模式（`noUnusedLocals` 等）+ 打包 | `npm run verify` |
-| jsdom 回归 | 页面类型分类、等待器、时间线包装层、宽度解锁、媒体钳制、内容列排版、轮播悬停滚动、左栏导航行隐藏、设置面板契约（380 项） | 同上 |
+| jsdom 回归 | 页面类型分类、等待器、时间线包装层、宽度解锁、媒体钳制、内容列排版、轮播悬停滚动、左栏导航行隐藏、设置面板契约（386 项） | 同上 |
 | 真机几何 E2E | 真实布局引擎 + 当前 x.com DOM：列宽几何、SPA 切换零布局抖动、媒体钳制、版心、悬停滚动不回退、真实左栏逐行隐藏（117 项） | `npm run e2e:real` |
 
 **注意夹具的边界**：jsdom 回归跑的是我们自己的夹具，X 改版它一条都不会红 —— 能发现
@@ -107,23 +107,15 @@ npm run e2e:real    # 真机几何 E2E：headless 独立 profile 打开真实 x.
 `browser-profiles/e2e-logs/`。另外 `scripts/audit-subscriptions.mjs` 可以回答
 「某条事件接线到底被测到了没有」。
 
-改代码之前请先读：
-
-| 文档 | 什么时候读 |
-| --- | --- |
-| [`AGENTS.md`](./AGENTS.md) | 仓库约定与红线（红线：改完必须 `npm run verify` 全绿；浏览器操作一律走 headless 独立环境；不硬编码 X 的哈希 class；开关一律登记进页内设置面板） |
-| [`twitter-enhancer/docs/architecture.md`](./twitter-enhancer/docs/architecture.md) | 动 DOM 观察器、路由 / 页面类型 / 时间线包装层、宽度与布局门控 |
-| [`twitter-enhancer/docs/development.md`](./twitter-enhancer/docs/development.md) | 加功能、加开关、跑门禁、发版 |
-| [`twitter-enhancer/docs/design-notes.md`](./twitter-enhancer/docs/design-notes.md) | 列宽、媒体钳制、推文与设置面板外观（取值都带实测日期） |
-| [`twitter-enhancer/docs/content-column-design.md`](./twitter-enhancer/docs/content-column-design.md) | 内容列排版（版心 / 焦点帖 / 轮播序号 / 单图等比） |
-| [`twitter-enhancer/docs/browser-automation.md`](./twitter-enhancer/docs/browser-automation.md) | 要用浏览器验证、处理登录态、或看定时漂移探测怎么跑 |
+改代码之前请先读 [`AGENTS.md`](./AGENTS.md) 的红线；文档按
+[`twitter-enhancer/docs/INDEX.md`](./twitter-enhancer/docs/INDEX.md) 选。
 
 ## 致谢
 
 架构上参考了社区里维护得最好的同类实现
 [control-panel-for-twitter](https://github.com/insin/control-panel-for-twitter) 的写法
 （观察器 / 等待器 / 页面类型 / 选择器注册表），取舍按本项目的实测结论重做过，
-差异逐条记在 `docs/architecture.md`。
+差异逐条记在 `twitter-enhancer/docs/architecture.md`。
 
 ## 许可
 

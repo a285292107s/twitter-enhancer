@@ -42,7 +42,7 @@ playwright-cli -s=x-te delete-data
 `playwright-cli` 没有 addInitScript / 扩展通道，几何断言无法经它自动化。`scripts/e2e-real.mjs`
 直接驱动全局 `@playwright/cli` 内置的 playwright 模块 + 缓存内核，headless 起独立持久 profile
 `browser-profiles/x-te-e2e`（已 gitignore），用 addInitScript 在 document-start 时序**先注入
-`scripts/e2e/gm-shim.js`（只补 `GM_addStyle`，原因见文件头注释）再注入 dist 产物**，然后断言真实
+`scripts/e2e/gm-shim.js`（只补 `GM_addStyle`）再注入 dist 产物**，然后断言真实
 布局几何：右栏隐藏时主列铺满内容区 980 / 左缘不动 / Alt+B 切换右栏 / 媒体钳制与解锁 /
 home↔grok 切 tab 逐帧零布局变化 / 设置按钮落在 Grok 悬浮按钮正上方且弹窗开关真的改变布局。
 
@@ -53,10 +53,37 @@ npm run e2e:real
 ```
 
 - 覆盖：真实布局引擎下的几何、与当前 X DOM 的结构兼容性、document-start 时序。
-- **不覆盖真 `GM_*` 语义**：有意只 shim `GM_addStyle`，其余走仓库 localStorage / no-op 降级路径
-  （`src/lib/store.ts` 的 `GM_*` 未定义时自动回落，与 jsdom 回归一致）。发布冒烟仍需人工装一次真 Tampermonkey。
+- **不覆盖真 `GM_*` 语义**：产物把每个 CSS import 编译成
+  `if (typeof GM_addStyle === 'function') GM_addStyle(c)` —— 不补，宽列 / 主题 / 侧栏等整层样式
+  都不会注入（硬依赖）；`GM_getValue` / `GM_setValue` 故意不补（编译成
+  `typeof … != 'undefined' ? … : void 0`，未定义时 `store.gmAvailable()` 为 false，自动走
+  localStorage 双写，与 jsdom 回归一致）。发布冒烟仍需人工装一次真 Tampermonkey。
+- **gm-shim 自己也要处理 document-start**：`addInitScript` 在 document 刚创建时执行，
+  `documentElement` / `head` 可能还没生成、style 无处可挂 —— 它先排队，根节点出现后由
+  `MutationObserver` 补挂，避免 `appendChild(null)`。
 - 浏览器铁律同 `x-te`。脚本依赖全局 `@playwright/cli` 与 `ms-playwright` 缓存内核，
   迁移机器时要改 `resolvePlaywright()` / `resolveExecutable()`（也可用 `TE_E2E_EXECUTABLE` 指定内核）。
+
+### e2e 场景的已知边界（写用例前先读）
+
+- **每轮开跑前清掉 `twitter-enhancer:` 前缀的键**：profile 是持久化的，上一轮 / 人工探测留下的
+  开关值会让断言从非默认状态起跑；`readFlag` 异步回读还会把刚写好的默认值改掉，Alt+B 的奇偶整体错位。
+- **冷启动要等首条 `cellInnerDiv` 真的出现**：2026-09-14 实测，主列挂载后还要约 **5s**；
+  不等就注入会以「页面没有 cellInnerDiv」整轮失败。
+- **主列挂载后额外等 800ms**：等 rAF 与 120ms `dom-watch` 批次收敛再开始布局测量；调小会偶发。
+- **`data-te-media-budget` 可能还没写下来**：首屏时间线没有媒体时，它要等注入宿主走完一次帧任务；
+  早读是 `undefined`，`Number(undefined)` 是 NaN，断言会拿 `'NaNpx'` 去比真实值（曾偶发红）。
+- **Playwright 的鼠标事件只落在视口内**：夹具在折叠线以下时先 `scrollIntoView`、每次都重新取
+  `boundingBox`；移到视口外不会产生任何事件，静默不生效。
+- **合成推文缺 X 的包裹结构，宽度是收缩值**：与真推文同处一个 `cellInnerDiv` 时，真推文的操作栏
+  实测只有 520px。所以版心要在清掉注入节点之后再量，并等重排稳定。
+- **溢出必须「盒子对盒子」量**：不能用 `scrollHeight - clientHeight` —— 后者会把行内 `<img>`
+  约 4px 的基线间隙算成溢出，而那段间隙由 X 自己 `overflow: hidden` 的媒体包裹裁掉
+  （2026-09-14 实测：外层 8px 圆角 + `overflow: hidden`）。换回去会产生假溢出。
+- **计算值的序列化随内核版本变**：`background-position` 在 `0% 100%` / `0px 100%` 之间摇摆，
+  断言用正则同时接受两者（都表示「贴底左」）。
+- **详情页链接必须取「纯」的 `/[user]/status/<digits>`**：媒体帖里第一个 `/status/` 链接常带
+  `/photo/1`，用它导航会落到图片浮层，`location.pathname` 与焦点帖判据对不上（曾静默失败）。
 
 ## 定时漂移探测
 
@@ -84,6 +111,8 @@ Unregister-ScheduledTask -TaskName 'twitter-enhancer-e2e-drift' -Confirm:$false
 
 - 日志与失败标记在 `browser-profiles/e2e-logs/`（已 gitignore，只留最近 20 份）。
   失败会写 `LAST-FAILURE.txt` —— **先看它，再翻当次日志**，不要只依赖计划任务历史。
+- **退出码是给计划任务看的**：`0` = 全绿、`1` = 有失败；「上次运行结果」据此显示。
+  脚本里只有 `exit 1` 这一处 —— 别指望它区分「哪一层红」，那要看日志。
 - **归因**：脚本先 verify 再 e2e。verify 红 = 我们自己的代码 / 夹具坏了；
   verify 绿而 e2e 红 = X 漂移，或 `x-te-e2e` 的登录态过期（后者表现为大量几何为 0 / 出现 loginButton）。
 - 它同时是**登录态探测器**：profile 或 `auth.json` 失效时它会红，比用户发现「脚本不生效」早一步。

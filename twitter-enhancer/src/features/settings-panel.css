@@ -1,16 +1,3 @@
-/**
- * 页内设置面板（右下角设置按钮 + 设置弹窗）。
- *
- * 约束：
- * 1. 只用自己的 `te-settings-*` 类名，不碰 X 的哈希 class；
- * 2. 配色跟随 X 主题：主题判定由 features/theme.ts 写在 html[data-te-theme]（light / dim / dark），
- *    令牌统一加 `--te-set-` 前缀，避免与 theme.css 的 `--te-*` 令牌撞名；
- * 3. X 的全局样式会命中 button / kbd 等元素，自绘控件把 appearance / border / background /
- *    font 全写出来，不吃继承来的意外值；
- * 4. 过渡只动 color / background-color / opacity / transform，不动 width / height（不引起布局抖动）。
- */
-
-/* ===== 令牌：亮色（默认，与 X Light 一致） ===== */
 :root {
   --te-set-surface: #ffffff;
   --te-set-surface-2: #f7f9f9;
@@ -23,14 +10,11 @@
   --te-set-track-off: rgba(83, 100, 113, 0.4);
   --te-set-thumb: #ffffff;
   --te-set-scrim: rgba(0, 0, 0, 0.4);
-  /* 设置按钮兜底外观：与 X 的 Grok / 私信悬浮按钮同款（2026-09-13 实测的亮色值） */
   --te-set-fab-bg: rgba(255, 255, 255, 0.85);
   --te-set-fab-border: rgb(159, 181, 195);
   --te-set-fab-fg: #0f1419;
   --te-set-fab-shadow: rgba(101, 119, 134, 0.2) 0 0 15px 0, rgba(101, 119, 134, 0.15) 0 0 3px 1px;
 }
-
-/* ===== 令牌：Dim（#15202B） ===== */
 html[data-te-theme='dim'] {
   --te-set-surface: #15202b;
   --te-set-surface-2: #1e2732;
@@ -42,14 +26,11 @@ html[data-te-theme='dim'] {
   --te-set-track-off: rgba(139, 152, 165, 0.5);
   --te-set-thumb: #f7f9f9;
   --te-set-scrim: rgba(0, 0, 0, 0.55);
-  /* X 暗色主题按钮同一套（styles 里只找到 rgba(45,45,45,0.85) 这一个暗色变体） */
   --te-set-fab-bg: rgba(45, 45, 45, 0.85);
   --te-set-fab-border: rgba(255, 255, 255, 0.2);
   --te-set-fab-fg: #e7e9ea;
   --te-set-fab-shadow: rgba(0, 0, 0, 0.45) 0 0 15px 0, rgba(0, 0, 0, 0.3) 0 0 3px 1px;
 }
-
-/* ===== 令牌：Dark（纯黑） ===== */
 html[data-te-theme='dark'] {
   --te-set-surface: #000000;
   --te-set-surface-2: #16181c;
@@ -66,13 +47,6 @@ html[data-te-theme='dark'] {
   --te-set-fab-fg: #e7e9ea;
   --te-set-fab-shadow: rgba(0, 0, 0, 0.45) 0 0 15px 0, rgba(0, 0, 0, 0.3) 0 0 3px 1px;
 }
-
-/* ===== 右下角设置按钮（Grok 按钮正上方） =====
-   尺寸 / 圆角 / 图标大小与 X 自己的悬浮按钮一致（55×55 / 16px / 32px，2026-09-13 实测），
-   但**取值不写在这里**：它们与 CONFIG.settings 是同一份事实，改由 JS 按配置拼装成
-   运行时样式表（`lib/style-sheet.ts` 的 `settings-fab`，见 settings-panel.ts 的 renderFabSheet），
-   这里只留不随配置变化的观感。
-   `--te-set-fab-icon` 的兜底值同样只是为了「样式表挂载前/失败时」仍能画出图标。 */
 .te-settings-fab {
   position: fixed;
   z-index: 2147483000;
@@ -106,9 +80,6 @@ html[data-te-theme='dark'] {
   outline: 2px solid var(--te-set-accent);
   outline-offset: 2px;
 }
-
-/* 弹窗打开时轻微压暗，明确「按钮与弹窗」的对应关系
-   （镜像写的是内联 background-color，所以这里用 filter 叠加而不是改背景色） */
 .te-settings-fab[aria-expanded='true'] {
   filter: brightness(0.94);
 }
@@ -118,8 +89,6 @@ html[data-te-theme='dark'] {
   width: var(--te-set-fab-icon, 32px);
   height: var(--te-set-fab-icon, 32px);
 }
-
-/* ===== 弹窗 ===== */
 .te-settings-overlay {
   position: fixed;
   inset: 0;
@@ -132,8 +101,6 @@ html[data-te-theme='dark'] {
   background: var(--te-set-scrim);
   backdrop-filter: blur(2px);
 }
-
-/* 显隐只由属性控制：节点常驻，DOM 结构稳定（验证脚本也按这个属性断言） */
 .te-settings-overlay[data-te-settings-open='true'] {
   display: flex;
 }
@@ -173,8 +140,6 @@ html[data-te-theme='dark'] {
     transform: none;
   }
 }
-
-/* --- 头部 --- */
 .te-settings-head {
   display: flex;
   align-items: flex-start;
@@ -236,8 +201,6 @@ html[data-te-theme='dark'] {
   width: 16px;
   height: 16px;
 }
-
-/* --- 分组与开关行 --- */
 .te-settings-group {
   margin-top: 16px;
 }
@@ -296,8 +259,6 @@ html[data-te-theme='dark'] {
   font-size: 10px;
   font-weight: 500;
 }
-
-/* --- 自绘开关（role="switch"，状态写在 aria-checked 上） --- */
 .te-settings-switch {
   box-sizing: border-box;
   position: relative;
@@ -339,10 +300,6 @@ html[data-te-theme='dark'] {
   outline: 2px solid var(--te-set-accent);
   outline-offset: 2px;
 }
-
-/* --- 数值行：滑条 + 读数（控件类型见 lib/settings.ts 的 RangeSetting） ---
-   与开关行同一套行布局，右侧是一列「读数在上、滑条在下」的窄控件：
-   读数占位不参与布局抖动（拖动时只有数字变），宽度固定，行不跳。 */
 .te-settings-range {
   box-sizing: border-box;
   flex: 0 0 auto;
@@ -369,8 +326,6 @@ html[data-te-theme='dark'] {
   background: transparent;
   cursor: pointer;
 }
-
-/* 自绘轨道与滑块：X 的全局样式会命中 input，外观全写出来，不吃继承来的意外值 */
 .te-settings-range-input::-webkit-slider-runnable-track {
   height: 4px;
   border-radius: 999px;
@@ -405,8 +360,6 @@ html[data-te-theme='dark'] {
   outline: 2px solid var(--te-set-accent);
   outline-offset: 2px;
 }
-
-/* --- 页脚 --- */
 .te-settings-foot {
   margin: 14px 0 0;
   padding-top: 12px;
@@ -414,8 +367,6 @@ html[data-te-theme='dark'] {
   font-size: 11px;
   color: var(--te-set-text-dim);
 }
-
-/* --- 无障碍：尊重系统的「减少动态效果」偏好 --- */
 @media (prefers-reduced-motion: reduce) {
   .te-settings-dialog {
     animation: none;
