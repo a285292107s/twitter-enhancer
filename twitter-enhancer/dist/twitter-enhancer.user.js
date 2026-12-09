@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Twitter / X 页面优化
 // @namespace    twitter-enhancer
-// @version      0.0.11
+// @version      0.0.13
 // @author       twitter-enhancer
 // @description  推特（X）网页体验优化：宽时间线 / 媒体高度钳制与单图等比 / 内容列排版（版心、焦点帖、轮播序号）/ 轮播悬停滚动 / 左栏导航项逐项隐藏 / 右侧栏显隐，开关在页内右下角设置面板
 // @license      MIT
@@ -39,6 +39,7 @@
 		cell: "[data-testid=\"cellInnerDiv\"]",
 		tweet: "article[data-testid=\"tweet\"]",
 		articleReadView: "article[data-testid=\"twitterArticleReadView\"]",
+		mediaViewer: "[role=\"dialog\"]",
 		tweetText: "[data-testid=\"tweetText\"]",
 		tweetPhoto: "[data-testid=\"tweetPhoto\"]",
 		videoPlayer: "[data-testid=\"videoPlayer\"]",
@@ -808,7 +809,7 @@
 			}
 		};
 	}
-	_css(":root{--te-timeline-width:600px}@media (min-width:1095px){html[data-te-timeline=wide] div[data-testid=primaryColumn]{width:var(--te-timeline-width)!important;min-width:0!important;max-width:var(--te-timeline-width)!important}html[data-te-timeline=wide] div[data-testid=primaryColumn]>div{width:100%!important;max-width:100%!important}html[data-te-timeline=wide] div[data-testid=primaryColumn] [data-testid=cellInnerDiv],html[data-te-timeline=wide] div[data-testid=primaryColumn] [data-testid=tweet],html[data-te-timeline=wide] div[data-testid=primaryColumn] article,html[data-te-timeline=wide] div[data-testid=primaryColumn] [aria-label*=Timeline],html[data-te-timeline=wide] div[data-testid=primaryColumn] [aria-label*=时间线],html[data-te-timeline=wide] div[data-testid=primaryColumn] [role=region]>div>div{max-width:100%!important}html[data-te-timeline=wide] div[data-testid=sidebarColumn]{min-width:290px!important}}html[data-te-timeline=wide] [data-te-width-unlocked]{max-width:100%!important}html[data-te-timeline=wide] [data-te-width-unlocked=fixed]{width:100%!important;min-width:0!important}");
+	_css(":root{--te-timeline-width:600px}@media (min-width:1095px){html[data-te-timeline=wide] div[data-testid=primaryColumn]{width:var(--te-timeline-width)!important;min-width:0!important;max-width:var(--te-timeline-width)!important}html[data-te-timeline=wide] div[data-testid=primaryColumn]>div{width:100%!important;max-width:100%!important}html[data-te-timeline=wide] div[data-testid=primaryColumn] div:has(>section[role=region]){width:100%!important;min-width:0!important;max-width:100%!important}html[data-te-timeline=wide] div[data-testid=primaryColumn] [data-testid=cellInnerDiv],html[data-te-timeline=wide] div[data-testid=primaryColumn] [data-testid=tweet],html[data-te-timeline=wide] div[data-testid=primaryColumn] article,html[data-te-timeline=wide] div[data-testid=primaryColumn] [aria-label*=Timeline],html[data-te-timeline=wide] div[data-testid=primaryColumn] [aria-label*=时间线],html[data-te-timeline=wide] div[data-testid=primaryColumn] [role=region]>div>div{max-width:100%!important}html[data-te-timeline=wide] div[data-testid=sidebarColumn]{min-width:290px!important}}html[data-te-timeline=wide] [data-te-width-unlocked]{max-width:100%!important}html[data-te-timeline=wide] [data-te-width-unlocked=fixed]{width:100%!important;min-width:0!important}");
 	var PRIMARY_COLUMN = SEL.primaryColumn;
 	var SIDEBAR_COLUMN = SEL.sidebarColumn;
 	var MIN_WIDTH = 600;
@@ -1389,6 +1390,7 @@
 	}
 	function findHost(el) {
 		if (el.closest(SEL.articleReadView)) return null;
+		if (el.closest(SEL.mediaViewer)) return null;
 		let p = el.parentElement;
 		while (p && p !== document.body) {
 			const carousel = p.closest(CAROUSEL_SCOPE);
